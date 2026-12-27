@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { ShoppingBag, Plus, Minus, UserRound, Phone, ChevronLeft, ChevronRight, Menu as MenuIcon, X } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { api, apiUrl } from './api';
 import LoadingScreen from './LoadingScreen';
 const load = () => { try { return JSON.parse(localStorage.getItem('cart')) || {}; } catch { return {}; } };
@@ -220,7 +221,7 @@ export default function Shop() {
             {categories.map((category) => <button type="button" key={category} className={category === cat ? 'site-menu-category active' : 'site-menu-category'} onClick={() => chooseCategory(category)}>{category === 'All' ? 'All dishes' : category}</button>)}
           </div>
           <a className="site-menu-action" aria-label={`Call ${settings.headerPhone}`} href={`tel:${settings.headerPhone}`} onClick={() => setShopMenuOpen(false)}><Phone size={17} /><span><b>Call restaurant</b><small>{settings.headerPhone}</small></span></a>
-          <a className="site-menu-action" href="/admin" onClick={() => setShopMenuOpen(false)}><UserRound size={17} /><span><b>Admin login</b><small>Restaurant dashboard</small></span></a>
+          <Link className="site-menu-action" to="/admin" onClick={() => setShopMenuOpen(false)}><UserRound size={17} /><span><b>Admin login</b><small>Restaurant dashboard</small></span></Link>
           <button type="button" className="site-menu-action" onClick={() => { setShopMenuOpen(false); setCartOpen(true); }}><ShoppingBag size={17} /><span><b>View cart</b><small>{count} items · ₹{total}</small></span></button>
         </div>}
       </div>
