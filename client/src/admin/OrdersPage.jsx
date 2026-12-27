@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { FileText, Pencil, Phone, Search, Trash2, Volume2, VolumeX } from 'lucide-react';
+import { apiUrl } from '../api';
 
 const money = (value) => `₹${Number(value || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
 
@@ -65,7 +66,7 @@ export default function OrdersPage({ orders, run, voice, setVoice }) {
       <div className="order-total"><span>Total</span><b>{money(order.total)}</b></div>
 
       <div className="order-actions">
-        <a className="btn order-bill" href={`/api/orders/${encodeURIComponent(order.orderId)}/bill`} target="_blank" rel="noreferrer"><FileText size={16} />Bill PDF</a>
+        <a className="btn order-bill" href={apiUrl(`/orders/${encodeURIComponent(order.orderId)}/bill`)} target="_blank" rel="noreferrer"><FileText size={16} />Bill PDF</a>
         <button type="button" className="chip" onClick={() => setEditingId(editingId === order._id ? '' : order._id)}><Pencil size={15} />Edit</button>
         <button type="button" className="chip danger-action" onClick={() => remove(order)}><Trash2 size={15} />Delete</button>
       </div>

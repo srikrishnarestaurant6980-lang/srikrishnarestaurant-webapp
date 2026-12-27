@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Home, Menu as MenuIcon, X, LogOut } from 'lucide-react';
 import { io } from 'socket.io-client';
 import { Navigate, NavLink, useLocation, useNavigate } from 'react-router-dom';
-import { api } from './api';
+import { API_BASE_URL, api } from './api';
 import { uploadImage } from './cloudinary';
 import OrdersPage from './admin/OrdersPage';
 import FoodsPage from './admin/FoodsPage';
@@ -70,7 +70,7 @@ export default function Admin() {
   }, []);
   useEffect(() => {
     if (!token) return;
-    const socket = io({ auth: { token } });
+    const socket = io(API_BASE_URL || undefined, { auth: { token } });
     socket.on('order', (o) => {
       if (seenOrdersRef.current.has(o._id)) return;
       seenOrdersRef.current.add(o._id);

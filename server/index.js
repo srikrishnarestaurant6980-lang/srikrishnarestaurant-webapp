@@ -1,5 +1,7 @@
 import 'dotenv/config';
 import http from 'http';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import express from 'express';
 import cors from 'cors';
 import multer from 'multer';
@@ -12,6 +14,7 @@ import { LegacyRedemption, Redemption } from './models.js';
 import { indiaDayKey, indiaDayStart } from './indiaDay.js';
 const { MONGO_URI, JWT_SECRET, CLIENT_ORIGIN, PORT = 5000 } = process.env;
 if (!MONGO_URI || !JWT_SECRET) throw new Error('Set MONGO_URI and JWT_SECRET in .env');
+const clientDist = resolve(dirname(fileURLToPath(import.meta.url)), '../client/dist');
 const app = express(), server = http.createServer(app);
 const io = new Server(server, { cors: { origin: CLIENT_ORIGIN } });
 const verify = (t) => jwt.verify(t, JWT_SECRET).role === 'admin';
@@ -46,8 +49,8 @@ a.post('/offers', h(c.addOffer)); a.patch('/offers/:id', h(c.editOffer)); a.dele
 a.patch('/settings', h(c.updateSettings));
 a.post('/images', imageUpload.single('image'), h(c.uploadImage));
 app.use('/api/admin', auth, a);
-app.use(express.static('../client/dist'));
-app.get(/^(?!\/api).*/, (_, res) => res.sendFile('index.html', { root: '../client/dist' }));
+app.use(express.static(clientDist));
+app.get(/^(?!\/api).*/, (_, res) => res.sendFile('index.html', { root: clientDist }));
 app.use((e, _, res, __) => {
   const status = e.status || (e instanceof multer.MulterError ? (e.code === 'LIMIT_FILE_SIZE' ? 413 : 400) : (['ValidationError','CastError'].includes(e.name) ? 400 : 500));
   if (status === 500) console.error(e);

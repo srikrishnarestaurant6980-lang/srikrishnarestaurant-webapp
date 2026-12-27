@@ -1,7 +1,10 @@
+export const API_BASE_URL = (import.meta.env.VITE_API_URL || '').trim().replace(/\/+$/, '');
+export const apiUrl = (path) => `${API_BASE_URL}/api${path}`;
+
 export async function api(path, method = 'GET', body, options = {}) {
   const token = sessionStorage.getItem('token');
   const multipart = body instanceof FormData;
-  const res = await fetch('/api' + path, {
+  const res = await fetch(apiUrl(path), {
     method,
     headers: { ...(!multipart && { 'Content-Type': 'application/json' }), ...(token && { Authorization: `Bearer ${token}` }) },
     body: body && (multipart ? body : JSON.stringify(body)),

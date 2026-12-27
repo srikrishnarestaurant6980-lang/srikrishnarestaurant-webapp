@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { ShoppingBag, Plus, Minus, UserRound, Phone, ChevronLeft, ChevronRight, Menu as MenuIcon, X } from 'lucide-react';
-import { api } from './api';
+import { api, apiUrl } from './api';
 const load = () => { try { return JSON.parse(localStorage.getItem('cart')) || {}; } catch { return {}; } };
 const DEFAULT_SETTINGS = { logo: '', headerPhone: '6374462276', footerPhone: '9843336980', footerEmail: 'srikrishnarestaurant6980@gmail.com', footerAddress: '', sliderImages: [], mobileSliderImages: [] };
 
@@ -96,7 +96,7 @@ export default function Shop() {
       billBlobRef.current = null; billOrderRef.current = savedOrder.orderId; setBillReady(false);
       const billPromise = (async () => {
         try {
-          const response = await fetch(`/api/orders/${savedOrder.orderId}/bill`);
+          const response = await fetch(apiUrl(`/orders/${savedOrder.orderId}/bill`));
           if (response.ok) return await response.blob();
         } catch {}
         return null;
@@ -130,7 +130,7 @@ export default function Shop() {
     try {
       let billBlob = billBlobRef.current;
       if (!billBlob) {
-        const response = await fetch(`/api/orders/${order.orderId}/bill`);
+        const response = await fetch(apiUrl(`/orders/${order.orderId}/bill`));
         if (!response.ok) throw new Error('Could not prepare the PDF bill. Tap the button to try again.');
         billBlob = await response.blob();
         billBlobRef.current = billBlob;
