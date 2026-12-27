@@ -1,0 +1,254 @@
+import crypto from 'crypto';
+import bcrypt from 'bcryptjs';
+import { v2 as cloudinary } from 'cloudinary';
+import jwt from 'jsonwebtoken';
+import PDFDocument from 'pdfkit';
+import { Admin, Food, Offer, Order, Redemption, SiteSettings } from './models.js';
+import { indiaDayKey } from './indiaDay.js';
+const fail = (msg, status = 400) => Object.assign(new Error(msg), { status });
+const text = (v, max = 200) => String(v ?? '').trim().slice(0, max);
+const defaultSettings = { logo: '', headerPhone: '6374462276', footerPhone: '9843336980', footerEmail: 'srikrishnarestaurant6980@gmail.com', footerAddress: '', sliderImages: [], mobileSliderImages: [] };
+
+export const menu = async (_, res) => res.json(await Food.find().sort('category name').lean());
+export const offers = async (_, res) => res.json(await Offer.find({ validUntil: { $gte: new Date() } }).populate('freeFood', 'name').lean());
+export async function settings(_, res) {
+  const saved = await SiteSettings.findOne({ key: 'site' }).lean();
+  const { logo, headerPhone, footerPhone, footerEmail, footerAddress, sliderImages, mobileSliderImages } = saved || {};
+  res.json({
+    logo: logo ?? defaultSettings.logo,
+    headerPhone: headerPhone ?? defaultSettings.headerPhone,
+    footerPhone: footerPhone ?? defaultSettings.footerPhone,
+    footerEmail: footerEmail ?? defaultSettings.footerEmail,
+    footerAddress: footerAddress ?? defaultSettings.footerAddress,
+    sliderImages: sliderImages ?? defaultSettings.sliderImages,
+    mobileSliderImages: mobileSliderImages ?? defaultSettings.mobileSliderImages
+  });
+}
+export async function updateSettings(req, res) {
+  const updates = {};
+  for (const key of ['logo', 'headerPhone', 'footerPhone', 'footerEmail', 'footerAddress']) {
+    if (req.body[key] !== undefined) updates[key] = text(req.body[key], key === 'logo' ? 2000 : 200);
+  }
+  if (updates.logo) {
+    let url;
+    try { url = new URL(updates.logo); } catch { throw fail('Logo must be a valid http(s) image URL'); }
+    if (!['http:', 'https:'].includes(url.protocol)) throw fail('Logo must be a valid http(s) image URL');
+  }
+  for (const key of ['headerPhone', 'footerPhone']) {
+    if (updates[key] && !/^[6-9]\d{9}$/.test(updates[key])) throw fail('Phone numbers must be 10 digits');
+  }
+  if (updates.footerEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(updates.footerEmail)) throw fail('Enter a valid footer email');
+  for (const key of ['sliderImages', 'mobileSliderImages']) {
+    if (req.body[key] === undefined) continue;
+    if (!Array.isArray(req.body[key]) || req.body[key].length > 5) throw fail('Add up to 5 images for each slider size');
+    updates[key] = req.body[key].map((value) => {
+      const image = text(value, 2000);
+      if (!image && key === 'mobileSliderImages') return '';
+      let url;
+      try { url = new URL(image); } catch { throw fail('Slider images must use valid http(s) URLs'); }
+      if (!['http:', 'https:'].includes(url.protocol)) throw fail('Slider images must use valid http(s) URLs');
+      return image;
+    });
+  }
+  const saved = await SiteSettings.findOneAndUpdate(
+    { key: 'site' },
+    { $set: updates },
+    { new: true, upsert: true, runValidators: true, setDefaultsOnInsert: true }
+  ).lean();
+  const { logo, headerPhone, footerPhone, footerEmail, footerAddress, sliderImages, mobileSliderImages } = saved;
+  res.json({ logo, headerPhone, footerPhone, footerEmail, footerAddress, sliderImages, mobileSliderImages });
+}
+export async function uploadImage(req, res) {
+  if (!req.file) throw fail('Choose a valid image file');
+  const { CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, CLOUDINARY_API_SECRET } = process.env;
+  if (!CLOUDINARY_CLOUD_NAME || !CLOUDINARY_API_KEY) throw fail('Set CLOUDINARY_CLOUD_NAME and CLOUDINARY_API_KEY in server/.env', 503);
+  if (!CLOUDINARY_API_SECRET) throw fail('Set CLOUDINARY_API_SECRET in server/.env', 503);
+  cloudinary.config({
+    cloud_name: CLOUDINARY_CLOUD_NAME,
+    api_key: CLOUDINARY_API_KEY,
+    api_secret: CLOUDINARY_API_SECRET,
+    secure: true
+  });
+  let result;
+  try {
+    result = await new Promise((resolve, reject) => {
+      cloudinary.uploader.upload_stream({ resource_type: 'image', folder: 'sri-krishna-restaurant' }, (error, uploaded) => {
+        if (error) reject(error);
+        else if (!uploaded?.secure_url) reject(new Error('Cloudinary did not return an image URL'));
+        else resolve(uploaded);
+      }).end(req.file.buffer);
+    });
+  } catch (error) {
+    if (error?.message === 'api_secret mismatch') throw fail('Cloudinary rejected the API secret. Replace CLOUDINARY_API_SECRET in server/.env with the actual secret.', 502);
+    if (error?.http_code) throw fail(`Cloudinary rejected the image upload (HTTP ${error.http_code}). Check the API credentials and image file.`, 502);
+    throw error;
+  }
+  res.status(201).json({ url: result.secure_url });
+}
+
+export async function createOrder(req, res) {
+  const customer = text(req.body.customer, 60), phone = text(req.body.phone, 10);
+  if (!customer || !/^[6-9]\d{9}$/.test(phone)) throw fail('Enter your name and a 10-digit mobile number');
+  const cart = Array.isArray(req.body.items) ? req.body.items.slice(0, 50) : [];
+  const qty = new Map();
+  for (const i of cart) {
+    const n = Number(i?.qty);
+    if (!Number.isInteger(n) || n < 1 || n > 50) throw fail('Invalid quantity');
+    qty.set(text(i.id, 24), n);
+  }
+  const foods = await Food.find({ _id: { $in: [...qty.keys()] }, available: true });
+  if (!qty.size || foods.length !== qty.size) throw fail('Some items are no longer available. Update your cart.');
+  const items = foods.map((f) => ({ name: f.name, price: f.price, qty: qty.get(f.id) }));
+  const total = items.reduce((s, i) => s + i.price * i.qty, 0);
+  const orderId = 'SK-' + crypto.randomBytes(8).toString('hex').toUpperCase();
+  const dayKey = indiaDayKey();
+  if (!(await Redemption.exists({ phone, dayKey }))) {
+    const eligible = [];
+    for (const o of await Offer.find({ validUntil: { $gte: new Date() } }).populate('freeFood')) {
+      if (!o.freeFood?.available || total < o.minAmount) continue;
+      const done = await Order.countDocuments({ phone, status: { $ne: 'Cancelled' }, total: { $gte: o.minAmount } });
+      if (done >= o.requiredOrders) eligible.push(o);
+    }
+    eligible.sort((a, b) => b.minAmount - a.minAmount || b.requiredOrders - a.requiredOrders);
+    const selected = eligible[0];
+    if (selected) {
+      try {
+        await Redemption.create({ offer: selected._id, phone, dayKey, orderId });
+        items.push({ name: selected.freeFood.name, price: 0, qty: 1, free: true, offerName: selected.name });
+      } catch (e) { if (e.code !== 11000) throw e; }
+    }
+  }
+  try {
+    const order = await Order.create({ orderId, customer, phone, items, total, table: text(req.body.table, 20), address: text(req.body.address), status: 'Completed' });
+    req.app.get('io').to('admins').emit('order', order);
+    res.status(201).json(order);
+  } catch (e) { await Redemption.deleteMany({ orderId }); throw e; }
+}
+
+export async function bill(req, res) {
+  const o = await Order.findOne({ orderId: text(req.params.orderId, 30) });
+  if (!o) throw fail('Bill not found', 404);
+  res.attachment(`${o.orderId}.pdf`);
+  const d = new PDFDocument({ size: 'A4', margin: 48, bufferPages: true });
+  d.pipe(res);
+  const pageWidth = d.page.width;
+  const contentWidth = pageWidth - 96;
+  const left = 48;
+  const right = left + contentWidth;
+  const money = (value) => `Rs. ${Number(value || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+  const date = o.createdAt.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' });
+
+  d.rect(0, 0, pageWidth, 150).fill('#A93212');
+  d.fillColor('#FFFFFF').font('Helvetica-Bold').fontSize(21).text('SRI KRISHNA RESTAURANT', left, 34, { width: 310 });
+  d.font('Helvetica').fontSize(10).fillColor('#FFE8DC').text('Authentic South Indian Cuisine', left, 64);
+  d.font('Helvetica-Bold').fontSize(17).fillColor('#FFFFFF').text('ORDER BILL', right - 135, 38, { width: 135, align: 'right' });
+  d.font('Helvetica').fontSize(9).fillColor('#FFE8DC').text('ORDER RECEIPT', right - 135, 63, { width: 135, align: 'right' });
+  d.roundedRect(left, 101, contentWidth, 32, 6).fill('#FFFFFF');
+  d.font('Helvetica-Bold').fontSize(10).fillColor('#72230D').text(`Order ${o.orderId}`, left + 12, 112, { width: 210 });
+  d.font('Helvetica').fontSize(9).fillColor('#72230D').text(date, left + 220, 112, { width: contentWidth - 232, align: 'right' });
+
+  let y = 174;
+  d.font('Helvetica-Bold').fontSize(9).fillColor('#777777').text('BILLED TO', left, y);
+  d.font('Helvetica-Bold').fontSize(13).fillColor('#20243A').text(o.customer, left, y + 15, { width: 250 });
+  d.font('Helvetica').fontSize(10).fillColor('#4B5563').text(`Mobile  ${o.phone}`, left, y + 35, { width: 250 });
+  if (o.table) d.text(`Table  ${o.table}`, left, y + 51, { width: 250 });
+  let addressBlockHeight = 0;
+  if (o.address) {
+    const addressY = y + (o.table ? 67 : 51);
+    const addressText = `Address  ${o.address}`;
+    addressBlockHeight = d.heightOfString(addressText, { width: contentWidth });
+    d.text(addressText, left, addressY, { width: contentWidth });
+  }
+  y += o.address ? Math.max(94, (o.table ? 67 : 51) + addressBlockHeight + 20) : (o.table ? 78 : 62);
+
+  const columns = { name: 0, qty: 290, rate: 345, amount: contentWidth };
+  const nameWidth = columns.qty - 12;
+  const drawTableHeader = () => {
+    d.roundedRect(left, y, contentWidth, 30, 5).fill('#F2F4F7');
+    d.font('Helvetica-Bold').fontSize(9).fillColor('#50586B')
+      .text('ITEM', left + 10, y + 10, { width: nameWidth })
+      .text('QTY', left + columns.qty, y + 10, { width: 40, align: 'right' })
+      .text('RATE', left + columns.rate, y + 10, { width: 65, align: 'right' })
+      .text('AMOUNT', left + columns.rate + 75, y + 10, { width: contentWidth - columns.rate - 85, align: 'right' });
+    y += 36;
+  };
+  drawTableHeader();
+  for (const item of o.items) {
+    d.font('Helvetica').fontSize(10);
+    const itemHeight = d.heightOfString(item.name, { width: nameWidth });
+    const note = item.free ? `Complimentary · ${item.offerName || 'Offer reward'}` : '';
+    const noteHeight = note ? d.heightOfString(note, { width: nameWidth, font: 'Helvetica', fontSize: 8 }) + 3 : 0;
+    const rowHeight = Math.max(30, itemHeight + noteHeight + 12);
+    if (y + rowHeight > d.page.height - 90) {
+      d.addPage({ size: 'A4', margin: 48 });
+      y = 48;
+      drawTableHeader();
+    }
+    d.font('Helvetica').fontSize(10).fillColor('#20243A').text(item.name, left + 10, y + 7, { width: nameWidth });
+    if (note) d.font('Helvetica').fontSize(8).fillColor('#21804A').text(note, left + 10, y + 8 + itemHeight, { width: nameWidth });
+    d.font('Helvetica').fontSize(10).fillColor('#4B5563')
+      .text(String(item.qty), left + columns.qty, y + 8, { width: 40, align: 'right' })
+      .text(money(item.price), left + columns.rate, y + 8, { width: 65, align: 'right' })
+      .text(money(item.price * item.qty), left + columns.rate + 75, y + 8, { width: contentWidth - columns.rate - 85, align: 'right' });
+    y += rowHeight;
+    d.moveTo(left, y).lineTo(right, y).lineWidth(0.6).strokeColor('#E5E7EB').stroke();
+  }
+  y += 18;
+  if (y + 100 > d.page.height - 48) { d.addPage({ size: 'A4', margin: 48 }); y = 54; }
+  d.font('Helvetica').fontSize(10).fillColor('#6B7280').text('Payment method', left + 240, y, { width: 130 });
+  d.font('Helvetica-Bold').fontSize(10).fillColor('#20243A').text('Cash at restaurant', left + 370, y, { width: contentWidth - 370, align: 'right' });
+  d.roundedRect(left + 230, y + 19, contentWidth - 230, 55, 8).fill('#FFF3EB');
+  d.font('Helvetica-Bold').fontSize(10).fillColor('#8E3217').text('TOTAL DUE', left + 245, y + 29, { width: 130 });
+  d.font('Helvetica-Bold').fontSize(18).fillColor('#A93212').text(money(o.total), left + 365, y + 26, { width: contentWidth - 380, align: 'right' });
+  d.font('Helvetica').fontSize(8).fillColor('#8A8F9C').text('Thank you for ordering with Sri Krishna Restaurant.', left, d.page.height - 48, { width: contentWidth, align: 'center' });
+  d.end();
+}
+
+export async function login(req, res) {
+  const a = await Admin.findOne({ user: text(req.body.user) });
+  if (!a || !(await bcrypt.compare(String(req.body.password ?? ''), a.hash))) throw fail('Wrong username or password', 401);
+  res.json({ token: jwt.sign({ id: a.id, role: 'admin' }, process.env.JWT_SECRET, { expiresIn: '12h' }) });
+}
+export const orders = async (_, res) => res.json(await Order.find().sort('-createdAt').limit(100));
+export async function editOrder(req, res) {
+  const o = await Order.findById(req.params.id);
+  if (!o) throw fail('Order not found', 404);
+  if (req.body.customer !== undefined) {
+    const customer = text(req.body.customer, 60);
+    if (!customer) throw fail('Customer name is required');
+    o.customer = customer;
+  }
+  if (req.body.phone !== undefined) {
+    const phone = text(req.body.phone, 10);
+    if (!/^[6-9]\d{9}$/.test(phone)) throw fail('Enter a valid 10-digit mobile number');
+    o.phone = phone;
+  }
+  await o.save();
+  res.json(o);
+}
+export async function removeOrder(req, res) {
+  const order = await Order.findByIdAndDelete(req.params.id);
+  if (!order) throw fail('Order not found', 404);
+  await Redemption.deleteMany({ orderId: order.orderId });
+  res.sendStatus(204);
+}
+const foodFields = (b) => Object.fromEntries(['name','description','price','category','image','available'].filter((k) => b[k] !== undefined).map((k) => [k, b[k]]));
+export const addFood = async (req, res) => res.status(201).json(await Food.create(foodFields(req.body)));
+export const editFood = async (req, res) => res.json(await Food.findByIdAndUpdate(req.params.id, foodFields(req.body), { new: true, runValidators: true }));
+export const removeFood = async (req, res) => { await Food.findByIdAndDelete(req.params.id); res.sendStatus(204); };
+export const addOffer = async (req, res) => {
+  const { name, freeFood, requiredOrders, minAmount, validUntil } = req.body;
+  res.status(201).json(await Offer.create({ name, freeFood, requiredOrders, minAmount, validUntil: `${text(validUntil, 10)}T23:59:59+05:30` }));
+};
+export async function editOffer(req, res) {
+  const updates = {};
+  if (req.body.name !== undefined) updates.name = text(req.body.name, 100);
+  if (req.body.freeFood !== undefined) updates.freeFood = text(req.body.freeFood, 24);
+  if (req.body.requiredOrders !== undefined) updates.requiredOrders = Number(req.body.requiredOrders);
+  if (req.body.minAmount !== undefined) updates.minAmount = Number(req.body.minAmount);
+  if (req.body.validUntil !== undefined) updates.validUntil = `${text(req.body.validUntil, 10)}T23:59:59+05:30`;
+  const offer = await Offer.findByIdAndUpdate(req.params.id, updates, { new: true, runValidators: true });
+  if (!offer) throw fail('Offer not found', 404);
+  res.json(offer);
+}
+export const removeOffer = async (req, res) => { await Offer.findByIdAndDelete(req.params.id); res.sendStatus(204); };

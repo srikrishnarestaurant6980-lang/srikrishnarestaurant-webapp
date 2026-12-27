@@ -1,0 +1,108 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1510" viewBox="0 0 1200 1510" role="img" aria-labelledby="title description">
+  <title id="title">Sri Krishna Restaurant offer rules</title>
+  <desc id="description">A diagram showing how order amount, qualifying booking count, offer expiry, availability, and the once-per-day limit select one offer.</desc>
+  <defs>
+    <linearGradient id="header" x1="0" x2="1" y1="0" y2="1">
+      <stop offset="0" stop-color="#8f2d13" />
+      <stop offset="1" stop-color="#d9430d" />
+    </linearGradient>
+    <filter id="shadow" x="-10%" y="-10%" width="120%" height="130%">
+      <feDropShadow dx="0" dy="7" stdDeviation="12" flood-color="#20243a" flood-opacity=".09" />
+    </filter>
+    <style>
+      text{font-family:Arial,Helvetica,sans-serif;fill:#20243a}
+      .muted{fill:#687084}.white{fill:#fff}.orange{fill:#b63b15}.green{fill:#21734a}
+      .label{font-size:20px;font-weight:700;letter-spacing:1.2px}.title{font-size:48px;font-weight:700}
+      .sub{font-size:23px}.step{font-size:27px;font-weight:700}.body{font-size:21px}.small{font-size:17px}
+      .tier{font-size:25px;font-weight:700}.amount{font-size:30px;font-weight:700}
+    </style>
+  </defs>
+  <rect width="1200" height="1510" fill="#f5f6f8" />
+  <path d="M0 0H1200V226H0Z" fill="url(#header)" />
+  <circle cx="89" cy="83" r="40" fill="#fff" />
+  <text x="89" y="92" text-anchor="middle" font-size="23" font-weight="700" fill="#b63b15">SK</text>
+  <text class="label white" x="150" y="77">SRI KRISHNA RESTAURANT</text>
+  <text class="title white" x="62" y="148">Offer eppadi select aagum?</text>
+  <text class="sub white" x="64" y="190">Order amount + customer phone + admin offer rules</text>
+
+  <g filter="url(#shadow)">
+    <rect x="54" y="260" width="1092" height="126" rx="22" fill="#fff" />
+    <circle cx="106" cy="323" r="29" fill="#d9430d" />
+    <text x="106" y="332" text-anchor="middle" font-size="25" font-weight="700" class="white">1</text>
+    <text class="step" x="155" y="313">Customer order place panrar</text>
+    <text class="body muted" x="155" y="350">Order total-um customer phone number-um check aagum.</text>
+  </g>
+
+  <g filter="url(#shadow)">
+    <rect x="54" y="414" width="1092" height="378" rx="22" fill="#fff" />
+    <circle cx="106" cy="466" r="29" fill="#d9430d" />
+    <text x="106" y="475" text-anchor="middle" font-size="25" font-weight="700" class="white">2</text>
+    <text class="step" x="155" y="475">Offer eligible-aa? Indha rules check aagum</text>
+    <rect x="86" y="515" width="500" height="100" rx="15" fill="#fff5ef" />
+    <circle cx="119" cy="565" r="9" fill="#d9430d" />
+    <text class="body" x="145" y="557">Offer end date innum active-aa</text>
+    <text class="body" x="145" y="585">irukkanum.</text>
+    <rect x="614" y="515" width="500" height="100" rx="15" fill="#fff5ef" />
+    <circle cx="647" cy="565" r="9" fill="#d9430d" />
+    <text class="body" x="673" y="557">Current order total, offer-oda</text>
+    <text class="body" x="673" y="585">minimum amount-ai meet pannanum.</text>
+    <rect x="86" y="633" width="500" height="100" rx="15" fill="#fff5ef" />
+    <circle cx="119" cy="683" r="9" fill="#d9430d" />
+    <text class="body" x="145" y="675">Previous qualifying bookings</text>
+    <text class="body" x="145" y="703">required count-ai meet pannanum.</text>
+    <rect x="614" y="633" width="500" height="100" rx="15" fill="#fff5ef" />
+    <circle cx="647" cy="683" r="9" fill="#d9430d" />
+    <text class="body" x="673" y="675">Free food item available-aa</text>
+    <text class="body" x="673" y="703">irukkanum. Innaiku offer claim aagirukka koodadhu.</text>
+    <text class="small muted" x="87" y="764">Previous qualifying booking count, andha offer-oda minimum amount-aiyum meet pannanum.</text>
+  </g>
+
+  <g filter="url(#shadow)">
+    <rect x="54" y="820" width="1092" height="126" rx="22" fill="#20243a" />
+    <circle cx="106" cy="883" r="29" fill="#ffbf36" />
+    <text x="106" y="892" text-anchor="middle" font-size="25" font-weight="700" fill="#20243a">3</text>
+    <text class="step white" x="155" y="873">Pala offers match aana, highest tier mattum</text>
+    <text class="body white" x="155" y="910">Oru order-ku oru offer. Offers combine aagadhu.</text>
+  </g>
+
+  <text class="label muted" x="60" y="1000">EXAMPLE · DATE, REPEAT COUNT, AVAILABILITY RULES PASS AANA</text>
+  <g filter="url(#shadow)">
+    <rect x="54" y="1025" width="346" height="225" rx="20" fill="#fff" />
+    <rect x="54" y="1025" width="346" height="11" rx="6" fill="#f3a52d" />
+    <text class="tier" x="82" y="1080">Order ₹30</text>
+    <text class="body muted" x="82" y="1121">₹20 tier match</text>
+    <path d="M82 1145H126" stroke="#d9430d" stroke-width="3" />
+    <path d="M120 1138L128 1145L120 1152" fill="none" stroke="#d9430d" stroke-width="3" />
+    <text class="amount green" x="82" y="1197">Free Juice</text>
+    <text class="small muted" x="82" y="1226">₹5 item</text>
+  </g>
+  <g filter="url(#shadow)">
+    <rect x="427" y="1025" width="346" height="225" rx="20" fill="#fff" />
+    <rect x="427" y="1025" width="346" height="11" rx="6" fill="#e87522" />
+    <text class="tier" x="455" y="1080">Order ₹150</text>
+    <text class="body muted" x="455" y="1121">₹100 tier match</text>
+    <path d="M455 1145H499" stroke="#d9430d" stroke-width="3" />
+    <path d="M493 1138L501 1145L493 1152" fill="none" stroke="#d9430d" stroke-width="3" />
+    <text class="amount green" x="455" y="1197">Free Food</text>
+    <text class="small muted" x="455" y="1226">₹30 item</text>
+  </g>
+  <g filter="url(#shadow)">
+    <rect x="800" y="1025" width="346" height="225" rx="20" fill="#fff" />
+    <rect x="800" y="1025" width="346" height="11" rx="6" fill="#b63b15" />
+    <text class="tier" x="828" y="1080">Order ₹1,200</text>
+    <text class="body muted" x="828" y="1121">₹1,000 tier match</text>
+    <path d="M828 1145H872" stroke="#d9430d" stroke-width="3" />
+    <path d="M866 1138L874 1145L866 1152" fill="none" stroke="#d9430d" stroke-width="3" />
+    <text class="amount green" x="828" y="1197">Free Biryani</text>
+    <text class="small muted" x="828" y="1226">Highest matching tier</text>
+  </g>
+
+  <g filter="url(#shadow)">
+    <rect x="54" y="1280" width="1092" height="174" rx="22" fill="#e8f1fb" />
+    <circle cx="105" cy="1337" r="24" fill="#27618c" />
+    <path d="M105 1323V1337L115 1343" fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round" />
+    <text class="step" x="150" y="1345">Oru phone number-ku oru offer per India day</text>
+    <text class="body" x="88" y="1391">Same day second order-la offer varadhu. Next day, rules meet aana thirumba kidaikkum.</text>
+    <text class="small muted" x="88" y="1424">Cancelled offer order-na, andha naal claim release aagum.</text>
+  </g>
+</svg>

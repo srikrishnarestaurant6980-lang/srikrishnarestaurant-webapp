@@ -1,0 +1,12 @@
+import 'dotenv/config';
+import mongoose from 'mongoose';
+import bcrypt from 'bcryptjs';
+import { Admin, Food } from './models.js';
+import { FALLBACK_POS_MENU } from './fallbackPosMenu.js';
+const { MONGO_URI, ADMIN_USER, ADMIN_PASSWORD } = process.env;
+if (!ADMIN_USER || !ADMIN_PASSWORD) throw new Error('Set ADMIN_USER and ADMIN_PASSWORD');
+await mongoose.connect(MONGO_URI);
+await Admin.updateOne({ user: ADMIN_USER }, { hash: await bcrypt.hash(ADMIN_PASSWORD, 12) }, { upsert: true });
+if (!(await Food.countDocuments())) await Food.insertMany(FALLBACK_POS_MENU);
+await mongoose.disconnect();
+console.log('Seeded');
