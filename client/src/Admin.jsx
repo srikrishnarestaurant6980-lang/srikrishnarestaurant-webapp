@@ -4,6 +4,7 @@ import { io } from 'socket.io-client';
 import { Navigate, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { API_BASE_URL, api } from './api';
 import { uploadImage } from './cloudinary';
+import LoadingScreen from './LoadingScreen';
 import OrdersPage from './admin/OrdersPage';
 import FoodsPage from './admin/FoodsPage';
 import OffersPage from './admin/OffersPage';
@@ -14,6 +15,7 @@ export default function Admin() {
   const [token, setToken] = useState(sessionStorage.getItem('token'));
   const [orders, setOrders] = useState([]), [menu, setMenu] = useState([]), [offers, setOffers] = useState([]);
   const [settings, setSettings] = useState({ logo: '', headerPhone: '6374462276', footerPhone: '9843336980', footerEmail: 'srikrishnarestaurant6980@gmail.com', footerAddress: '', sliderImages: [], mobileSliderImages: [] });
+  const [initialLoading, setInitialLoading] = useState(true);
   const [voice, setVoice] = useState(() => sessionStorage.getItem('adminVoice') !== 'off');
   const [latestOrder, setLatestOrder] = useState(null);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -35,6 +37,7 @@ export default function Admin() {
         setMenu(foods); setOffers(currentOffers);
       }
     } catch (e) { setError(e.message); }
+    finally { setInitialLoading(false); }
   }, [page]);
   const run = async (...args) => { try { setError(''); await api(...args); await refresh(); return true; } catch (e) { setError(e.message); return false; } };
   const upload = async (file) => {
@@ -119,8 +122,9 @@ export default function Admin() {
     finally { setLoginPending(false); }
   }
   const create = (path) => async (e) => { e.preventDefault(); const form = e.currentTarget; if (await run(path, 'POST', Object.fromEntries(new FormData(form)))) form.reset(); };
-  if (!token) return <main className="login-screen"><form className="panel login-panel" onSubmit={login} aria-busy={loginPending}><h2>Admin login</h2>{error && <p className="error">{error}</p>}<input name="user" type="email" autoComplete="username" spellCheck={false} defaultValue="srikrishnarestaurant6980@gmail.com" aria-label="Admin email" required /><input name="password" type="password" autoComplete="current-password" placeholder="Password" required /><button className="btn" disabled={loginPending}>{loginPending ? 'Logging in…' : 'Log in'}</button></form></main>;
+  if (!token) return <main className="login-screen"><form className="panel login-panel" onSubmit={login} aria-busy={loginPending}><h2>Admin login</h2>{error && <p className="error">{error}</p>}<input name="user" type="email" autoComplete="username" spellCheck={false} defaultValue="srikrishnarestaurant6980@gmail.com" aria-label="Admin email" required /><input name="password" type="password" autoComplete="current-password" placeholder="Password" required /><button className="btn" disabled={loginPending} aria-busy={loginPending}>{loginPending && <span className="loading-spinner loading-spinner-inline" aria-hidden="true" />}{loginPending ? 'Logging in…' : 'Log in'}</button></form></main>;
   if (!PAGES.includes(page)) return <Navigate to="/admin/orders" replace />;
+  if (initialLoading) return <LoadingScreen title="Opening dashboard" message="Fetching your restaurant data…" />;
   const content = {
     orders: <OrdersPage orders={orders} run={run} voice={voice} setVoice={setVoice} />,
     foods: <FoodsPage menu={menu} create={create} run={run} upload={upload} uploading={uploading} />,

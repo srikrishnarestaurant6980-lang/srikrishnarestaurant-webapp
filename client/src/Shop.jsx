@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ShoppingBag, Plus, Minus, UserRound, Phone, ChevronLeft, ChevronRight, Menu as MenuIcon, X } from 'lucide-react';
 import { api, apiUrl } from './api';
+import LoadingScreen from './LoadingScreen';
 const load = () => { try { return JSON.parse(localStorage.getItem('cart')) || {}; } catch { return {}; } };
 const DEFAULT_SETTINGS = { logo: '', headerPhone: '6374462276', footerPhone: '9843336980', footerEmail: 'srikrishnarestaurant6980@gmail.com', footerAddress: '', sliderImages: [], mobileSliderImages: [] };
 const RESTAURANT_WHATSAPP = '919843336980';
@@ -46,6 +47,7 @@ export default function Shop() {
   const [menu, setMenu] = useState([]);
   const [offers, setOffers] = useState([]);
   const [settings, setSettings] = useState(DEFAULT_SETTINGS);
+  const [initialLoading, setInitialLoading] = useState(true);
   const [cart, setCart] = useState(load), [cat, setCat] = useState('All'), [q, setQ] = useState('');
   const [error, setError] = useState(''), [order, setOrder] = useState(null), [busy, setBusy] = useState(false), [cartOpen, setCartOpen] = useState(false);
   const [restaurantWhatsAppUrl, setRestaurantWhatsAppUrl] = useState('');
@@ -57,7 +59,17 @@ export default function Shop() {
   useEffect(() => () => {
     if ('speechSynthesis' in window) window.speechSynthesis.cancel();
   }, []);
-  useEffect(() => { Promise.all([api('/menu'), api('/settings')]).then(([m, s]) => { setMenu(m); setSettings(s); }).catch((e) => setError(e.message)); }, []);
+  useEffect(() => {
+    let cancelled = false;
+    Promise.all([api('/menu'), api('/settings')])
+      .then(([m, s]) => {
+        if (cancelled) return;
+        setMenu(m); setSettings(s);
+      })
+      .catch((e) => { if (!cancelled) setError(e.message); })
+      .finally(() => { if (!cancelled) setInitialLoading(false); });
+    return () => { cancelled = true; };
+  }, []);
   useEffect(() => { api('/offers').then(setOffers).catch((e) => setError(e.message)); }, []);
   useEffect(() => localStorage.setItem('cart', JSON.stringify(cart)), [cart]);
   useEffect(() => {
@@ -88,6 +100,7 @@ export default function Shop() {
   const shown = menu.filter((f) => (cat === 'All' || f.category === cat) && f.name.toLowerCase().includes(q.toLowerCase()));
   const footerPhone = settings.footerPhone?.length === 10 ? `${settings.footerPhone.slice(0, 5)} ${settings.footerPhone.slice(5)}` : settings.footerPhone;
   const contactPhones = [...new Set([settings.headerPhone, settings.footerPhone].filter(Boolean))];
+  if (initialLoading) return <LoadingScreen title="Preparing your experience" message="Loading the menu and restaurant details…" />;
   async function book(e) {
     e.preventDefault(); setBusy(true); setError('');
     let whatsappTab = null;
@@ -246,7 +259,7 @@ export default function Shop() {
           {restaurantWhatsAppUrl && <a className="btn" href={restaurantWhatsAppUrl} target="_blank" rel="noreferrer">Send order to restaurant on WhatsApp</a>}
           {order.items.filter((item) => item.free).map((item) => <p key={item.name}><b>Today's offer:</b> {item.name} is free{item.offerName ? ` with ${item.offerName}` : ''}.</p>)}
           <p className="share-note">{!billReady ? 'Preparing your PDF bill…' : billBlobRef.current ? 'Tap below to download your PDF bill and share it on WhatsApp.' : 'Tap below to prepare your bill and share it on WhatsApp.'}</p>
-          <button type="button" className="btn gold share-bill-button" onClick={shareBill} disabled={!billReady || sharing}>{sharing ? 'Opening WhatsApp…' : billReady ? 'Share bill on WhatsApp' : 'Preparing bill…'}</button></div>}
+          <button type="button" className="btn gold share-bill-button" onClick={shareBill} disabled={!billReady || sharing} aria-busy={sharing}>{sharing && <span className="loading-spinner loading-spinner-inline" aria-hidden="true" />}{sharing ? 'Opening WhatsApp…' : billReady ? 'Share bill on WhatsApp' : 'Preparing bill…'}</button></div>}
         {!lines.length ? !order && <p>Your cart is empty. Add a dish from the menu.</p> : <>
           <div className="cart-item-list">{lines.map((food) => <article className="cart-item" key={food._id}>
             {food.image ? <img src={food.image} alt={food.name} /> : <div className="cart-item-placeholder" aria-hidden="true">🍽</div>}
@@ -263,7 +276,7 @@ export default function Shop() {
             <input name="phone" placeholder="Mobile number" type="tel" autoComplete="tel" required pattern="[6-9][0-9]{9}" inputMode="numeric" />
             <input name="table" placeholder="Table number (optional)" />
             <input name="address" placeholder="Delivery address (optional)" />
-            <button className="btn" disabled={busy}>{busy ? 'Booking…' : 'Book order'}</button>
+            <button className="btn" disabled={busy} aria-busy={busy}>{busy && <span className="loading-spinner loading-spinner-inline" aria-hidden="true" />}{busy ? 'Booking…' : 'Book order'}</button>
             <button type="button" className="chip" onClick={() => setCart({})}>Clear cart</button>
           </form>
         </>}

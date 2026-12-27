@@ -121,6 +121,19 @@ input[type=file]{max-width:100%}
 .panel{max-width:760px}
 .login-screen{display:grid;min-height:100vh;align-content:center;padding:24px 16px}
 .login-panel{width:min(420px,100%);margin-inline:auto}
+.loading-screen{display:grid;min-height:100vh;min-height:100svh;place-items:center;padding:24px;background:radial-gradient(ellipse at 50% 38%,#fff0e7 0,transparent 48%),linear-gradient(145deg,#f8f9fb,#eef1f7)}
+.loading-card{display:grid;justify-items:center;gap:12px;width:min(100%,360px);padding:32px 28px;border:1px solid #ffffff;border-radius:24px;background:#ffffffdc;box-shadow:0 22px 60px #171d3818;text-align:center}
+.loading-logo{display:grid;place-items:center;width:78px;height:78px;border:1px solid #f1dfd5;border-radius:22px;background:#fff;box-shadow:0 8px 22px #171d3810}
+.loading-logo img{width:60px;height:60px;border-radius:15px;object-fit:cover}
+.loading-card h1{margin:2px 0 0;color:var(--n);font:750 1.12rem system-ui,sans-serif;letter-spacing:-.02em}
+.loading-card p{margin:0;color:#727b8d;font-size:.9rem}
+.loading-spinner{display:inline-block;flex:0 0 auto;border:2px solid #ffffff80;border-top-color:#fff;border-radius:50%;animation:loading-spin .8s linear infinite}
+.loading-spinner-large{width:30px;height:30px;margin-top:4px;border:3px solid #f3d8ca;border-top-color:var(--d)}
+.loading-spinner-inline{width:16px;height:16px}
+.loading-progress{width:168px;height:4px;overflow:hidden;margin-top:4px;border-radius:999px;background:#f0e9e5}
+.loading-progress span{display:block;width:38%;height:100%;border-radius:inherit;background:linear-gradient(90deg,#c93608,#ffbf36);animation:loading-progress 1.35s ease-in-out infinite}
+@keyframes loading-spin{to{transform:rotate(360deg)}}
+@keyframes loading-progress{from{transform:translateX(-110%)}to{transform:translateX(370%)}}
 
 @media(min-width:1440px){
   .grid{gap:20px}
@@ -332,6 +345,8 @@ input::placeholder,textarea::placeholder{color:#9299a8}
   .offer-marquee .marquee-group{gap:18px}
 }
 @media(prefers-reduced-motion:reduce){
+  .loading-spinner,.loading-progress span{animation:none}
+  .loading-progress span{width:100%;opacity:.55}
   .marquee{overflow-x:auto}
   .marquee-track{width:max-content;animation:none}
   .marquee-group{min-width:100%;justify-content:flex-start;flex-wrap:wrap;white-space:normal}
