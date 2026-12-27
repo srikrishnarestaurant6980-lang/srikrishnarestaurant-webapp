@@ -51,6 +51,7 @@ export default function Shop() {
   const [cart, setCart] = useState(load), [cat, setCat] = useState('All'), [q, setQ] = useState('');
   const [error, setError] = useState(''), [order, setOrder] = useState(null), [busy, setBusy] = useState(false), [cartOpen, setCartOpen] = useState(false);
   const [restaurantWhatsAppUrl, setRestaurantWhatsAppUrl] = useState('');
+  const [restaurantWhatsAppReady, setRestaurantWhatsAppReady] = useState(false);
   const [billReady, setBillReady] = useState(false), [sharing, setSharing] = useState(false);
   const [shopMenuOpen, setShopMenuOpen] = useState(false);
   const cartDialog = useRef(null);
@@ -102,11 +103,8 @@ export default function Shop() {
   const contactPhones = [...new Set([settings.headerPhone, settings.footerPhone].filter(Boolean))];
   if (initialLoading) return <LoadingScreen title="Preparing your experience" message="Loading the menu and restaurant details…" />;
   async function book(e) {
-    e.preventDefault(); setBusy(true); setError('');
-    let whatsappTab = null;
+    e.preventDefault(); setBusy(true); setError(''); setRestaurantWhatsAppReady(false);
     try {
-      try { whatsappTab = window.open('about:blank', '_blank'); }
-      catch (popupError) { console.warn('Could not open the restaurant WhatsApp tab automatically.', popupError); }
       const form = Object.fromEntries(new FormData(e.target));
       const savedOrder = await api('/orders', 'POST', { ...form, items: lines.map((f) => ({ id: f._id, qty: cart[f._id] })) });
       const itemsText = savedOrder.items.map((item) => `${item.name} x ${item.qty}${item.free ? ' (FREE)' : ''}`).join('\n');
@@ -126,10 +124,6 @@ export default function Shop() {
       setOrder(savedOrder);
       setCart({});
       billBlobRef.current = null; billOrderRef.current = savedOrder.orderId; setBillReady(false);
-      if (whatsappTab && !whatsappTab.closed) {
-        try { whatsappTab.location.href = whatsappUrl; }
-        catch (navigationError) { console.warn('Could not open the restaurant WhatsApp link automatically.', navigationError); }
-      }
       const billPromise = (async () => {
         try {
           const response = await fetch(apiUrl(`/orders/${savedOrder.orderId}/bill`));
@@ -144,18 +138,26 @@ export default function Shop() {
       });
 
       const freeItems = savedOrder.items.filter((item) => item.free);
-      if ('speechSynthesis' in window) {
+      if ('speechSynthesis' in window && 'SpeechSynthesisUtterance' in window) {
         const spokenOffers = freeItems.map((item) => item.name).join(', ');
         const spokenMessage = `உங்கள் ஆர்டர் சமர்ப்பிக்கப்பட்டுவிட்டது. உணவகத்துக்கு ஆர்டர் விவரங்களை அனுப்ப, வாட்ஸ்அப்பில் Send பொத்தானை அழுத்துங்கள்.${spokenOffers ? ` இன்று உங்களுக்கு இலவச சலுகையாக ${spokenOffers} கிடைத்துள்ளது.` : ''}`;
         const utterance = new SpeechSynthesisUtterance(spokenMessage);
         utterance.lang = 'ta-IN';
         const tamilVoice = window.speechSynthesis.getVoices().find((voice) => voice.lang?.toLowerCase().startsWith('ta'));
         if (tamilVoice) utterance.voice = tamilVoice;
+        utterance.onend = () => setRestaurantWhatsAppReady(true);
+        utterance.onerror = (speechError) => {
+          console.warn('Order confirmation voice could not be played.', speechError.error);
+          setRestaurantWhatsAppReady(true);
+        };
         window.speechSynthesis.cancel();
-        window.speechSynthesis.speak(utterance);
-      }
+        try { window.speechSynthesis.speak(utterance); }
+        catch (speechError) {
+          console.warn('Order confirmation voice could not be started.', speechError);
+          setRestaurantWhatsAppReady(true);
+        }
+      } else setRestaurantWhatsAppReady(true);
     } catch (x) {
-      if (whatsappTab && !whatsappTab.closed) whatsappTab.close();
       setError(x.message);
     } finally { setBusy(false); }
   }
@@ -256,7 +258,9 @@ export default function Shop() {
         {error && <p role="alert" className="error">{error}</p>}
         {order && <div className="order-confirmation"><p><b>Order submitted.</b> Please wait while your food is prepared. Pay ₹{order.total} in cash.</p>
           <p className="share-note">Order details are ready for WhatsApp at +91 98433 36980. Tap Send in WhatsApp to notify the restaurant.</p>
-          {restaurantWhatsAppUrl && <a className="btn" href={restaurantWhatsAppUrl} target="_blank" rel="noreferrer">Send order to restaurant on WhatsApp</a>}
+          {restaurantWhatsAppUrl && (restaurantWhatsAppReady
+            ? <a className="btn" href={restaurantWhatsAppUrl} target="_blank" rel="noreferrer">Send order to restaurant on WhatsApp</a>
+            : <button type="button" className="btn" disabled aria-busy="true"><span className="loading-spinner loading-spinner-inline" aria-hidden="true" />Speaking order confirmation…</button>)}
           {order.items.filter((item) => item.free).map((item) => <p key={item.name}><b>Today's offer:</b> {item.name} is free{item.offerName ? ` with ${item.offerName}` : ''}.</p>)}
           <p className="share-note">{!billReady ? 'Preparing your PDF bill…' : billBlobRef.current ? 'Tap below to download your PDF bill and share it on WhatsApp.' : 'Tap below to prepare your bill and share it on WhatsApp.'}</p>
           <button type="button" className="btn gold share-bill-button" onClick={shareBill} disabled={!billReady || sharing} aria-busy={sharing}>{sharing && <span className="loading-spinner loading-spinner-inline" aria-hidden="true" />}{sharing ? 'Opening WhatsApp…' : billReady ? 'Share bill on WhatsApp' : 'Preparing bill…'}</button></div>}

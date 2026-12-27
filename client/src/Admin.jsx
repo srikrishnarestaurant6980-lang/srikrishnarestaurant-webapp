@@ -59,19 +59,6 @@ export default function Admin() {
     if ('speechSynthesis' in window) window.speechSynthesis.cancel();
   }, []);
   useEffect(() => {
-    const stopAdminVoiceWhenHidden = () => {
-      if ((document.visibilityState !== 'visible' || !document.hasFocus()) && 'speechSynthesis' in window) {
-        window.speechSynthesis.cancel();
-      }
-    };
-    document.addEventListener('visibilitychange', stopAdminVoiceWhenHidden);
-    window.addEventListener('blur', stopAdminVoiceWhenHidden);
-    return () => {
-      document.removeEventListener('visibilitychange', stopAdminVoiceWhenHidden);
-      window.removeEventListener('blur', stopAdminVoiceWhenHidden);
-    };
-  }, []);
-  useEffect(() => {
     if (!token) return;
     const socket = io(API_BASE_URL || undefined, { auth: { token } });
     socket.on('order', (o) => {
@@ -82,8 +69,12 @@ export default function Admin() {
       const regularItems = o.items.filter((item) => !item.free).map((item) => `${item.name}, quantity ${item.qty}`).join('. ');
       const freeItems = o.items.filter((item) => item.free).map((item) => `${item.name}${item.offerName ? ` through ${item.offerName}` : ''}`).join('. ');
       const offerMessage = freeItems ? `Customer offer. ${freeItems}.` : 'No offer is available for this customer.';
-      if (voiceRef.current && document.visibilityState === 'visible' && document.hasFocus() && 'speechSynthesis' in window) {
-        window.speechSynthesis.speak(new SpeechSynthesisUtterance(`New order received. Customer name ${o.customer}. ${o.table ? `Table number ${o.table}. ` : ''}Items. ${regularItems || 'No paid items listed.'} Total amount ${o.total} rupees. ${offerMessage}`));
+      if (voiceRef.current && 'speechSynthesis' in window && 'SpeechSynthesisUtterance' in window) {
+        const announcement = new SpeechSynthesisUtterance(`New order received. Customer name ${o.customer}. ${o.table ? `Table number ${o.table}. ` : ''}Items. ${regularItems || 'No paid items listed.'} Total amount ${o.total} rupees. ${offerMessage}`);
+        announcement.lang = 'en-IN';
+        announcement.onerror = (speechError) => console.warn('Admin order announcement voice failed.', speechError.error);
+        try { window.speechSynthesis.speak(announcement); }
+        catch (speechError) { console.warn('Admin order announcement voice could not start.', speechError); }
       }
     });
     return () => socket.disconnect();
