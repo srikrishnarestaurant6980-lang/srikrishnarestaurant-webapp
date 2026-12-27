@@ -3,6 +3,7 @@ import { ShoppingBag, Plus, Minus, UserRound, Phone, ChevronLeft, ChevronRight, 
 import { api, apiUrl } from './api';
 const load = () => { try { return JSON.parse(localStorage.getItem('cart')) || {}; } catch { return {}; } };
 const DEFAULT_SETTINGS = { logo: '', headerPhone: '6374462276', footerPhone: '9843336980', footerEmail: 'srikrishnarestaurant6980@gmail.com', footerAddress: '', sliderImages: [], mobileSliderImages: [] };
+const RESTAURANT_WHATSAPP = '919843336980';
 
 function HeroSlider({ images, mobileImages }) {
   const [active, setActive] = useState(0);
@@ -47,6 +48,7 @@ export default function Shop() {
   const [settings, setSettings] = useState(DEFAULT_SETTINGS);
   const [cart, setCart] = useState(load), [cat, setCat] = useState('All'), [q, setQ] = useState('');
   const [error, setError] = useState(''), [order, setOrder] = useState(null), [busy, setBusy] = useState(false), [cartOpen, setCartOpen] = useState(false);
+  const [restaurantWhatsAppUrl, setRestaurantWhatsAppUrl] = useState('');
   const [billReady, setBillReady] = useState(false), [sharing, setSharing] = useState(false);
   const [shopMenuOpen, setShopMenuOpen] = useState(false);
   const cartDialog = useRef(null);
@@ -75,7 +77,7 @@ export default function Shop() {
     };
   }, [shopMenuOpen]);
   const change = (id, d) => {
-    setOrder(null);
+    setOrder(null); setRestaurantWhatsAppUrl('');
     billBlobRef.current = null; billOrderRef.current = null; setBillReady(false);
     setCart((c) => { const n = Math.min(50, (c[id] || 0) + d), next = { ...c, [id]: n }; if (n < 1) delete next[id]; return next; });
   };
@@ -88,12 +90,33 @@ export default function Shop() {
   const contactPhones = [...new Set([settings.headerPhone, settings.footerPhone].filter(Boolean))];
   async function book(e) {
     e.preventDefault(); setBusy(true); setError('');
+    let whatsappTab = null;
     try {
+      try { whatsappTab = window.open('about:blank', '_blank'); }
+      catch (popupError) { console.warn('Could not open the restaurant WhatsApp tab automatically.', popupError); }
       const form = Object.fromEntries(new FormData(e.target));
       const savedOrder = await api('/orders', 'POST', { ...form, items: lines.map((f) => ({ id: f._id, qty: cart[f._id] })) });
+      const itemsText = savedOrder.items.map((item) => `${item.name} x ${item.qty}${item.free ? ' (FREE)' : ''}`).join('\n');
+      const message = [
+        'New order - Sri Krishna Restaurant',
+        `Order ID: ${savedOrder.orderId}`,
+        `Customer: ${savedOrder.customer}`,
+        `Mobile: ${savedOrder.phone}`,
+        savedOrder.table ? `Table: ${savedOrder.table}` : '',
+        savedOrder.address ? `Address: ${savedOrder.address}` : '',
+        'Items:',
+        itemsText,
+        `Total: Rs. ${savedOrder.total}`
+      ].filter(Boolean).join('\n');
+      const whatsappUrl = `https://wa.me/${RESTAURANT_WHATSAPP}?text=${encodeURIComponent(message)}`;
+      setRestaurantWhatsAppUrl(whatsappUrl);
       setOrder(savedOrder);
       setCart({});
       billBlobRef.current = null; billOrderRef.current = savedOrder.orderId; setBillReady(false);
+      if (whatsappTab && !whatsappTab.closed) {
+        try { whatsappTab.location.href = whatsappUrl; }
+        catch (navigationError) { console.warn('Could not open the restaurant WhatsApp link automatically.', navigationError); }
+      }
       const billPromise = (async () => {
         try {
           const response = await fetch(apiUrl(`/orders/${savedOrder.orderId}/bill`));
@@ -110,8 +133,8 @@ export default function Shop() {
       const freeItems = savedOrder.items.filter((item) => item.free);
       if ('speechSynthesis' in window) {
         const spokenOffers = freeItems.map((item) => item.name).join(', ');
-        const message = `உங்கள் ஆர்டர் சமர்ப்பிக்கப்பட்டுவிட்டது. உணவு வரும் வரை தயவுசெய்து காத்திருக்கவும்.${spokenOffers ? ` இன்று உங்களுக்கு இலவச சலுகையாக ${spokenOffers} கிடைத்துள்ளது.` : ''} உங்கள் பில்லைப் பகிர, கீழே உள்ள பொத்தானை அழுத்துங்கள்.`;
-        const utterance = new SpeechSynthesisUtterance(message);
+        const spokenMessage = `உங்கள் ஆர்டர் சமர்ப்பிக்கப்பட்டுவிட்டது. உணவகத்துக்கு ஆர்டர் விவரங்களை அனுப்ப, வாட்ஸ்அப்பில் Send பொத்தானை அழுத்துங்கள்.${spokenOffers ? ` இன்று உங்களுக்கு இலவச சலுகையாக ${spokenOffers} கிடைத்துள்ளது.` : ''}`;
+        const utterance = new SpeechSynthesisUtterance(spokenMessage);
         utterance.lang = 'ta-IN';
         const tamilVoice = window.speechSynthesis.getVoices().find((voice) => voice.lang?.toLowerCase().startsWith('ta'));
         if (tamilVoice) utterance.voice = tamilVoice;
@@ -119,6 +142,7 @@ export default function Shop() {
         window.speechSynthesis.speak(utterance);
       }
     } catch (x) {
+      if (whatsappTab && !whatsappTab.closed) whatsappTab.close();
       setError(x.message);
     } finally { setBusy(false); }
   }
@@ -218,6 +242,8 @@ export default function Shop() {
         <div className="cart-dialog-header"><h2 id="cart-title">Your order</h2><button type="button" className="chip" aria-label="Close cart" onClick={() => setCartOpen(false)}>×</button></div>
         {error && <p role="alert" className="error">{error}</p>}
         {order && <div className="order-confirmation"><p><b>Order submitted.</b> Please wait while your food is prepared. Pay ₹{order.total} in cash.</p>
+          <p className="share-note">Order details are ready for WhatsApp at +91 98433 36980. Tap Send in WhatsApp to notify the restaurant.</p>
+          {restaurantWhatsAppUrl && <a className="btn" href={restaurantWhatsAppUrl} target="_blank" rel="noreferrer">Send order to restaurant on WhatsApp</a>}
           {order.items.filter((item) => item.free).map((item) => <p key={item.name}><b>Today's offer:</b> {item.name} is free{item.offerName ? ` with ${item.offerName}` : ''}.</p>)}
           <p className="share-note">{!billReady ? 'Preparing your PDF bill…' : billBlobRef.current ? 'Tap below to download your PDF bill and share it on WhatsApp.' : 'Tap below to prepare your bill and share it on WhatsApp.'}</p>
           <button type="button" className="btn gold share-bill-button" onClick={shareBill} disabled={!billReady || sharing}>{sharing ? 'Opening WhatsApp…' : billReady ? 'Share bill on WhatsApp' : 'Preparing bill…'}</button></div>}
