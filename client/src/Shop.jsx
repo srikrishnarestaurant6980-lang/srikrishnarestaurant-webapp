@@ -53,11 +53,9 @@ export default function Shop() {
   const [error, setError] = useState(''), [order, setOrder] = useState(null), [busy, setBusy] = useState(false), [cartOpen, setCartOpen] = useState(false);
   const [restaurantWhatsAppUrl, setRestaurantWhatsAppUrl] = useState('');
   const [restaurantWhatsAppReady, setRestaurantWhatsAppReady] = useState(false);
-  const [billReady, setBillReady] = useState(false), [sharing, setSharing] = useState(false);
   const [shopMenuOpen, setShopMenuOpen] = useState(false);
   const cartDialog = useRef(null);
   const shopMenuRef = useRef(null);
-  const billBlobRef = useRef(null), billOrderRef = useRef(null);
   useEffect(() => () => {
     if ('speechSynthesis' in window) window.speechSynthesis.cancel();
   }, []);
@@ -92,7 +90,7 @@ export default function Shop() {
   }, [shopMenuOpen]);
   const change = (id, d) => {
     setOrder(null); setRestaurantWhatsAppUrl('');
-    billBlobRef.current = null; billOrderRef.current = null; setBillReady(false);
+    setRestaurantWhatsAppReady(false);
     setCart((c) => { const n = Math.min(50, (c[id] || 0) + d), next = { ...c, [id]: n }; if (n < 1) delete next[id]; return next; });
   };
   const lines = menu.filter((f) => cart[f._id] && f.available);
@@ -124,19 +122,6 @@ export default function Shop() {
       setRestaurantWhatsAppUrl(whatsappUrl);
       setOrder(savedOrder);
       setCart({});
-      billBlobRef.current = null; billOrderRef.current = savedOrder.orderId; setBillReady(false);
-      const billPromise = (async () => {
-        try {
-          const response = await fetch(apiUrl(`/orders/${savedOrder.orderId}/bill`));
-          if (response.ok) return await response.blob();
-        } catch {}
-        return null;
-      })();
-      billPromise.then((blob) => {
-        if (billOrderRef.current !== savedOrder.orderId) return;
-        billBlobRef.current = blob;
-        setBillReady(true);
-      });
 
       const freeItems = savedOrder.items.filter((item) => item.free);
       if ('speechSynthesis' in window && 'SpeechSynthesisUtterance' in window) {
@@ -161,42 +146,6 @@ export default function Shop() {
     } catch (x) {
       setError(x.message);
     } finally { setBusy(false); }
-  }
-  async function shareBill() {
-    if (!order) return;
-    setSharing(true); setError('');
-    let whatsappTab = null;
-    try { whatsappTab = window.open('about:blank', '_blank'); } catch {}
-    try {
-      let billBlob = billBlobRef.current;
-      if (!billBlob) {
-        const response = await fetch(apiUrl(`/orders/${order.orderId}/bill`));
-        if (!response.ok) throw new Error('Could not prepare the PDF bill. Tap the button to try again.');
-        billBlob = await response.blob();
-        billBlobRef.current = billBlob;
-      }
-      const billFile = typeof File === 'function' ? new File([billBlob], `${order.orderId}.pdf`, { type: 'application/pdf' }) : null;
-      const details = order.items.map((item) => `${item.name} x ${item.qty}${item.free ? ` (FREE${item.offerName ? ` · ${item.offerName}` : ''})` : ''}`).join('\n');
-      const shareText = `Sri Krishna Restaurant\nOrder ${order.orderId}\nCustomer: ${order.customer}\n${details}\nTotal Rs. ${order.total}`;
-      const whatsappUrl = `https://wa.me/${order.phone}?text=${encodeURIComponent(`${shareText}\nBill PDF downloaded. Please attach it before sending.`)}`;
-      const objectUrl = URL.createObjectURL(billBlob);
-      const download = document.createElement('a');
-      download.href = objectUrl; download.download = `${order.orderId}.pdf`;
-      document.body.appendChild(download); download.click(); download.remove();
-      setTimeout(() => URL.revokeObjectURL(objectUrl), 30000);
-      if (billFile && navigator.share && navigator.canShare?.({ files: [billFile] })) {
-        try {
-          await navigator.share({ title: `Sri Krishna Restaurant bill ${order.orderId}`, text: shareText, files: [billFile] });
-          if (whatsappTab && !whatsappTab.closed) whatsappTab.close();
-          return;
-        } catch {}
-      }
-      if (whatsappTab && !whatsappTab.closed) whatsappTab.location.href = whatsappUrl;
-      else window.location.assign(whatsappUrl);
-    } catch (x) {
-      if (whatsappTab && !whatsappTab.closed) whatsappTab.close();
-      setError(x.message || 'Could not share the bill. Try again.');
-    } finally { setSharing(false); }
   }
   function chooseCategory(category) {
     setCat(category);
@@ -263,8 +212,7 @@ export default function Shop() {
             ? <a className="btn" href={restaurantWhatsAppUrl} target="_blank" rel="noreferrer">Send order to restaurant on WhatsApp</a>
             : <button type="button" className="btn" disabled aria-busy="true"><span className="loading-spinner loading-spinner-inline" aria-hidden="true" />Speaking order confirmation…</button>)}
           {order.items.filter((item) => item.free).map((item) => <p key={item.name}><b>Today's offer:</b> {item.name} is free{item.offerName ? ` with ${item.offerName}` : ''}.</p>)}
-          <p className="share-note">{!billReady ? 'Preparing your PDF bill…' : billBlobRef.current ? 'Tap below to download your PDF bill and share it on WhatsApp.' : 'Tap below to prepare your bill and share it on WhatsApp.'}</p>
-          <button type="button" className="btn gold share-bill-button" onClick={shareBill} disabled={!billReady || sharing} aria-busy={sharing}>{sharing && <span className="loading-spinner loading-spinner-inline" aria-hidden="true" />}{sharing ? 'Opening WhatsApp…' : billReady ? 'Share bill on WhatsApp' : 'Preparing bill…'}</button></div>}
+        </div>}
         {!lines.length ? !order && <p>Your cart is empty. Add a dish from the menu.</p> : <>
           <div className="cart-item-list">{lines.map((food) => <article className="cart-item" key={food._id}>
             {food.image ? <img src={food.image} alt={food.name} /> : <div className="cart-item-placeholder" aria-hidden="true">🍽</div>}
