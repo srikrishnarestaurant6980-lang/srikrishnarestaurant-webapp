@@ -9,7 +9,8 @@ const fail = (msg, status = 400) => Object.assign(new Error(msg), { status });
 const text = (v, max = 200) => String(v ?? '').trim().slice(0, max);
 const defaultSettings = { logo: '', headerPhone: '6374462276', footerPhone: '9843336980', footerEmail: 'srikrishnarestaurant6980@gmail.com', footerAddress: '', sliderImages: [], mobileSliderImages: [] };
 
-export const menu = async (_, res) => res.json(await Food.find().sort('category name').lean());
+export const menu = async (_, res) => res.json(await Food.find().select('-master').sort('category name').lean());
+export const adminFoods = async (_, res) => res.json(await Food.find().sort('category name').lean());
 export const offers = async (_, res) => res.json(await Offer.find({ validUntil: { $gte: new Date() } }).populate('freeFood', 'name').lean());
 export async function settings(_, res) {
   const saved = await SiteSettings.findOne({ key: 'site' }).lean();
@@ -98,7 +99,7 @@ export async function createOrder(req, res) {
   }
   const foods = await Food.find({ _id: { $in: [...qty.keys()] }, available: true });
   if (!qty.size || foods.length !== qty.size) throw fail('Some items are no longer available. Update your cart.');
-  const items = foods.map((f) => ({ name: f.name, price: f.price, qty: qty.get(f.id) }));
+  const items = foods.map((f) => ({ name: f.name, price: f.price, qty: qty.get(f.id), master: f.master }));
   const total = items.reduce((s, i) => s + i.price * i.qty, 0);
   const orderId = 'SK-' + crypto.randomBytes(8).toString('hex').toUpperCase();
   const dayKey = indiaDayKey();
@@ -114,15 +115,60 @@ export async function createOrder(req, res) {
     if (selected) {
       try {
         await Redemption.create({ offer: selected._id, phone, dayKey, orderId });
-        items.push({ name: selected.freeFood.name, price: 0, qty: 1, free: true, offerName: selected.name });
+        items.push({ name: selected.freeFood.name, price: 0, qty: 1, free: true, offerName: selected.name, master: selected.freeFood.master });
       } catch (e) { if (e.code !== 11000) throw e; }
     }
   }
+  let order;
   try {
-    const order = await Order.create({ orderId, customer, phone, items, total, table: text(req.body.table, 20), address: text(req.body.address), status: 'Completed' });
-    req.app.get('io').to('admins').emit('order', order);
-    res.status(201).json(order);
-  } catch (e) { await Redemption.deleteMany({ orderId }); throw e; }
+    order = await Order.create({ orderId, customer, phone, items, total, table: text(req.body.table, 20), address: text(req.body.address), status: 'Completed' });
+  } catch (e) {
+    await Redemption.deleteMany({ orderId });
+    throw e;
+  }
+  const io = req.app.get('io');
+  for (const master of ['rice_master', 'juice_master']) {
+    const assignedItems = order.items.filter((item) => item.master === master);
+    if (!assignedItems.length) continue;
+    io.to(master).emit('order', {
+      _id: order.id,
+      orderId: order.orderId,
+      customer: order.customer,
+      table: order.table,
+      items: assignedItems.map(({ name, price, qty, free, offerName }) => ({ name, price, qty, free, offerName })),
+      total: assignedItems.reduce((sum, item) => sum + item.price * item.qty, 0),
+      status: order.status,
+      createdAt: order.createdAt
+    });
+  }
+  io.to('super_admin').emit('summary-change', { orders: 1, total: order.total });
+  const whatsappTargets = new Map();
+  const numbers = { rice_master: '918584923512', juice_master: '919707501799', restaurant: '919843336980' };
+  for (const item of order.items) {
+    const target = item.master || 'restaurant';
+    const targetItems = whatsappTargets.get(target) || [];
+    targetItems.push(item);
+    whatsappTargets.set(target, targetItems);
+  }
+  const targets = [...whatsappTargets].map(([target, targetItems]) => {
+    const itemsText = targetItems.map((item) => `${item.name} x ${item.qty}${item.free ? ' (FREE)' : ''}`).join('\n');
+    const subtotal = targetItems.reduce((sum, item) => sum + item.price * item.qty, 0);
+    const message = [
+      'New order - Sri Krishna Restaurant',
+      `Order ID: ${order.orderId}`,
+      `Customer: ${order.customer}`,
+      `Mobile: ${order.phone}`,
+      order.table ? `Table: ${order.table}` : '',
+      order.address ? `Address: ${order.address}` : '',
+      'Items:',
+      itemsText,
+      `Total: Rs. ${subtotal}`
+    ].filter(Boolean).join('\n');
+    return { url: `https://wa.me/${numbers[target]}?text=${encodeURIComponent(message)}` };
+  });
+  const response = order.toObject();
+  response.items = response.items.map(({ master, ...item }) => item);
+  res.status(201).json({ ...response, whatsappTargets: targets });
 }
 
 export async function bill(req, res) {
@@ -207,9 +253,39 @@ export async function bill(req, res) {
 export async function login(req, res) {
   const a = await Admin.findOne({ user: text(req.body.user) });
   if (!a || !(await bcrypt.compare(String(req.body.password ?? ''), a.hash))) throw fail('Wrong username or password', 401);
-  res.json({ token: jwt.sign({ id: a.id, role: 'admin' }, process.env.JWT_SECRET, { expiresIn: '12h' }) });
+  const role = a.role === 'admin' ? 'super_admin' : a.role;
+  if (!['super_admin', 'rice_master', 'juice_master'].includes(role)) throw fail('This account has no valid dashboard role', 403);
+  res.json({
+    token: jwt.sign({ id: a.id, role }, process.env.JWT_SECRET, { expiresIn: '12h' }),
+    role
+  });
 }
-export const orders = async (_, res) => res.json(await Order.find().sort('-createdAt').limit(100));
+export const orders = async (req, res) => {
+  const role = req.admin.role;
+  const orders = await Order.find({ 'items.master': role }).sort('-createdAt').limit(100).lean();
+  res.json(orders.map((order) => {
+    const items = order.items
+      .filter((item) => item.master === role)
+      .map(({ name, price, qty, free, offerName }) => ({ name, price, qty, free, offerName }));
+    return {
+      _id: order._id,
+      orderId: order.orderId,
+      customer: order.customer,
+      table: order.table,
+      items,
+      total: items.reduce((sum, item) => sum + item.price * item.qty, 0),
+      status: order.status,
+      createdAt: order.createdAt
+    };
+  }));
+};
+export const orderSummary = async (_, res) => {
+  const [summary] = await Order.aggregate([
+    { $match: { status: { $ne: 'Cancelled' } } },
+    { $group: { _id: null, orders: { $sum: 1 }, total: { $sum: '$total' } } }
+  ]);
+  res.json({ orders: summary?.orders || 0, total: summary?.total || 0 });
+};
 export async function editOrder(req, res) {
   const o = await Order.findById(req.params.id);
   if (!o) throw fail('Order not found', 404);
@@ -230,10 +306,14 @@ export async function removeOrder(req, res) {
   const order = await Order.findByIdAndDelete(req.params.id);
   if (!order) throw fail('Order not found', 404);
   await Redemption.deleteMany({ orderId: order.orderId });
+  if (order.status !== 'Cancelled') req.app.get('io').to('super_admin').emit('summary-change', { orders: -1, total: -order.total });
   res.sendStatus(204);
 }
-const foodFields = (b) => Object.fromEntries(['name','description','price','category','image','available'].filter((k) => b[k] !== undefined).map((k) => [k, b[k]]));
-export const addFood = async (req, res) => res.status(201).json(await Food.create(foodFields(req.body)));
+const foodFields = (b) => Object.fromEntries(['name','description','price','category','image','master','available'].filter((k) => b[k] !== undefined).map((k) => [k, b[k]]));
+export const addFood = async (req, res) => {
+  if (!['rice_master', 'juice_master'].includes(req.body.master)) throw fail('Choose Rice Master or Juice Master for this food');
+  res.status(201).json(await Food.create(foodFields(req.body)));
+};
 export const editFood = async (req, res) => res.json(await Food.findByIdAndUpdate(req.params.id, foodFields(req.body), { new: true, runValidators: true }));
 export const removeFood = async (req, res) => { await Food.findByIdAndDelete(req.params.id); res.sendStatus(204); };
 export const addOffer = async (req, res) => {

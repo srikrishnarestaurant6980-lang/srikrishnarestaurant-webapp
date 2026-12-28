@@ -5,7 +5,6 @@ import { api, apiUrl } from './api';
 import LoadingScreen from './LoadingScreen';
 const load = () => { try { return JSON.parse(localStorage.getItem('cart')) || {}; } catch { return {}; } };
 const DEFAULT_SETTINGS = { logo: '', headerPhone: '6374462276', footerPhone: '9843336980', footerEmail: 'srikrishnarestaurant6980@gmail.com', footerAddress: '', sliderImages: [], mobileSliderImages: [] };
-const RESTAURANT_WHATSAPP = '919843336980';
 
 function HeroSlider({ images, mobileImages }) {
   const [active, setActive] = useState(0);
@@ -49,9 +48,10 @@ export default function Shop() {
   const [offers, setOffers] = useState([]);
   const [settings, setSettings] = useState(DEFAULT_SETTINGS);
   const [initialLoading, setInitialLoading] = useState(true);
+  const [initialLoadError, setInitialLoadError] = useState('');
   const [cart, setCart] = useState(load), [cat, setCat] = useState('All'), [q, setQ] = useState('');
   const [error, setError] = useState(''), [order, setOrder] = useState(null), [busy, setBusy] = useState(false), [cartOpen, setCartOpen] = useState(false);
-  const [restaurantWhatsAppUrl, setRestaurantWhatsAppUrl] = useState('');
+  const [restaurantWhatsAppUrls, setRestaurantWhatsAppUrls] = useState([]);
   const [restaurantWhatsAppReady, setRestaurantWhatsAppReady] = useState(false);
   const [shopMenuOpen, setShopMenuOpen] = useState(false);
   const cartDialog = useRef(null);
@@ -61,16 +61,42 @@ export default function Shop() {
   }, []);
   useEffect(() => {
     let cancelled = false;
-    Promise.all([api('/menu'), api('/settings')])
-      .then(([m, s]) => {
-        if (cancelled) return;
-        setMenu(m); setSettings(s);
-      })
-      .catch((e) => { if (!cancelled) setError(e.message); })
-      .finally(() => { if (!cancelled) setInitialLoading(false); });
-    return () => { cancelled = true; };
+    const controller = new AbortController();
+    const startedAt = Date.now();
+    async function loadInitialData() {
+      try {
+        while (!cancelled) {
+          try {
+            const options = { signal: controller.signal };
+            const [m, s, o] = await Promise.all([
+              api('/menu', 'GET', undefined, options),
+              api('/settings', 'GET', undefined, options),
+              api('/offers', 'GET', undefined, options)
+            ]);
+            if (cancelled) return;
+            setMenu(m); setSettings(s); setOffers(o);
+            return;
+          } catch (e) {
+            if (cancelled) return;
+            const status = e.status;
+            const retryable = !status || status === 502 || status === 503 || status === 504;
+            if (!retryable || Date.now() - startedAt >= 120000) {
+              setInitialLoadError(e.message);
+              return;
+            }
+            await new Promise((resolve) => setTimeout(resolve, 5000));
+          }
+        }
+      } finally {
+        if (!cancelled) setInitialLoading(false);
+      }
+    }
+    loadInitialData();
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
   }, []);
-  useEffect(() => { api('/offers').then(setOffers).catch((e) => setError(e.message)); }, []);
   useEffect(() => localStorage.setItem('cart', JSON.stringify(cart)), [cart]);
   useEffect(() => {
     const dialog = cartDialog.current;
@@ -89,7 +115,7 @@ export default function Shop() {
     };
   }, [shopMenuOpen]);
   const change = (id, d) => {
-    setOrder(null); setRestaurantWhatsAppUrl('');
+    setOrder(null); setRestaurantWhatsAppUrls([]);
     setRestaurantWhatsAppReady(false);
     setCart((c) => { const n = Math.min(50, (c[id] || 0) + d), next = { ...c, [id]: n }; if (n < 1) delete next[id]; return next; });
   };
@@ -100,26 +126,14 @@ export default function Shop() {
   const shown = menu.filter((f) => (cat === 'All' || f.category === cat) && f.name.toLowerCase().includes(q.toLowerCase()));
   const footerPhone = settings.footerPhone?.length === 10 ? `${settings.footerPhone.slice(0, 5)} ${settings.footerPhone.slice(5)}` : settings.footerPhone;
   const contactPhones = [...new Set([settings.headerPhone, settings.footerPhone].filter(Boolean))];
-  if (initialLoading) return <LoadingScreen title="Preparing your experience" message="Loading the menu and restaurant details…" />;
+  if (initialLoading) return <LoadingScreen title="Preparing your experience" message="Waiting for server response. This may take up to 2 minutes after the server has been idle…" />;
+  if (initialLoadError) return <main className="loading-error-screen"><section className="loading-card" role="alert"><h1>Couldn't load restaurant data</h1><p>{initialLoadError}</p><button className="btn" type="button" onClick={() => window.location.reload()}>Try again</button></section></main>;
   async function book(e) {
     e.preventDefault(); setBusy(true); setError(''); setRestaurantWhatsAppReady(false);
     try {
       const form = Object.fromEntries(new FormData(e.target));
       const savedOrder = await api('/orders', 'POST', { ...form, items: lines.map((f) => ({ id: f._id, qty: cart[f._id] })) });
-      const itemsText = savedOrder.items.map((item) => `${item.name} x ${item.qty}${item.free ? ' (FREE)' : ''}`).join('\n');
-      const message = [
-        'New order - Sri Krishna Restaurant',
-        `Order ID: ${savedOrder.orderId}`,
-        `Customer: ${savedOrder.customer}`,
-        `Mobile: ${savedOrder.phone}`,
-        savedOrder.table ? `Table: ${savedOrder.table}` : '',
-        savedOrder.address ? `Address: ${savedOrder.address}` : '',
-        'Items:',
-        itemsText,
-        `Total: Rs. ${savedOrder.total}`
-      ].filter(Boolean).join('\n');
-      const whatsappUrl = `https://wa.me/${RESTAURANT_WHATSAPP}?text=${encodeURIComponent(message)}`;
-      setRestaurantWhatsAppUrl(whatsappUrl);
+      setRestaurantWhatsAppUrls(savedOrder.whatsappTargets.map(({ url }) => url));
       setOrder(savedOrder);
       setCart({});
 
@@ -207,9 +221,9 @@ export default function Shop() {
         <div className="cart-dialog-header"><h2 id="cart-title">Your order</h2><button type="button" className="chip" aria-label="Close cart" onClick={() => setCartOpen(false)}>×</button></div>
         {error && <p role="alert" className="error">{error}</p>}
         {order && <div className="order-confirmation"><p><b>Order submitted.</b> Please wait while your food is prepared. Pay ₹{order.total} in cash.</p>
-          <p className="share-note">Order details are ready for WhatsApp at +91 98433 36980. Tap Send in WhatsApp to notify the restaurant.</p>
-          {restaurantWhatsAppUrl && (restaurantWhatsAppReady
-            ? <a className="btn" href={restaurantWhatsAppUrl} target="_blank" rel="noreferrer">Send order to restaurant on WhatsApp</a>
+          <p className="share-note">Your order is ready to send to the restaurant on WhatsApp.</p>
+          {!!restaurantWhatsAppUrls.length && (restaurantWhatsAppReady
+            ? restaurantWhatsAppUrls.map((url) => <a className="btn" href={url} target="_blank" rel="noreferrer" key={url}>Send order to restaurant on WhatsApp</a>)
             : <button type="button" className="btn" disabled aria-busy="true"><span className="loading-spinner loading-spinner-inline" aria-hidden="true" />Speaking order confirmation…</button>)}
           {order.items.filter((item) => item.free).map((item) => <p key={item.name}><b>Today's offer:</b> {item.name} is free{item.offerName ? ` with ${item.offerName}` : ''}.</p>)}
         </div>}

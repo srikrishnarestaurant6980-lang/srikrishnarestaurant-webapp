@@ -2,7 +2,11 @@ import mongoose from 'mongoose';
 const { Schema, model } = mongoose;
 const t = { timestamps: true };
 const req = (type) => ({ type, required: true });
-export const Admin = model('Admin', new Schema({ user: { ...req(String), unique: true }, hash: req(String) }, t));
+export const Admin = model('Admin', new Schema({
+  user: { ...req(String), unique: true },
+  hash: req(String),
+  role: { type: String, enum: ['super_admin', 'rice_master', 'juice_master'], default: 'super_admin' }
+}, t));
 export const SiteSettings = model('SiteSettings', new Schema({
   key: { ...req(String), unique: true },
   logo: { type: String, default: '' },
@@ -13,11 +17,18 @@ export const SiteSettings = model('SiteSettings', new Schema({
   sliderImages: { type: [String], default: [] },
   mobileSliderImages: { type: [String], default: [] }
 }, t));
-export const Food = model('Food', new Schema({ name: req(String), description: String, price: { ...req(Number), min: 1 },
-  category: req(String), image: String, available: { type: Boolean, default: true } }, t));
+export const Food = model('Food', new Schema({
+  name: req(String),
+  description: String,
+  price: { ...req(Number), min: 1 },
+  category: req(String),
+  image: String,
+  master: { type: String, enum: ['rice_master', 'juice_master'] },
+  available: { type: Boolean, default: true }
+}, t));
 export const Offer = model('Offer', new Schema({ name: req(String), freeFood: { ...req(Schema.Types.ObjectId), ref: 'Food' },
   requiredOrders: { ...req(Number), min: 1 }, minAmount: { ...req(Number), min: 0 }, validUntil: req(Date) }, t));
-const item = { _id: false, name: String, price: Number, qty: Number, free: Boolean, offerName: String };
+const item = { _id: false, name: String, price: Number, qty: Number, free: Boolean, offerName: String, master: String };
 export const Order = model('Order', new Schema({ orderId: { ...req(String), unique: true }, customer: req(String),
   phone: { ...req(String), index: true }, address: String, table: String, items: [item], total: Number,
   status: { type: String, default: 'Completed', enum: ['New','Pending','Preparing','Ready','Served','Completed','Cancelled'] } }, t));

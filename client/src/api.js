@@ -16,6 +16,10 @@ export async function api(path, method = 'GET', body, options = {}) {
     try { data = JSON.parse(responseText); }
     catch { data = { message: responseText.trim().slice(0, 240) }; }
   }
-  if (!res.ok) throw new Error(data?.message || `Request failed (${res.status})`);
+  if (!res.ok) {
+    const error = new Error(data?.message || `Request failed (${res.status})`);
+    error.status = res.status;
+    throw error;
+  }
   return data;
 }

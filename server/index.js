@@ -10,20 +10,45 @@ import jwt from 'jsonwebtoken';
 import rateLimit from 'express-rate-limit';
 import { Server } from 'socket.io';
 import * as c from './controllers.js';
-import { LegacyRedemption, Redemption } from './models.js';
+import { Food, LegacyRedemption, Redemption } from './models.js';
 import { indiaDayKey, indiaDayStart } from './indiaDay.js';
 const { MONGO_URI, JWT_SECRET, CLIENT_ORIGIN, PORT = 5000 } = process.env;
 if (!MONGO_URI || !JWT_SECRET) throw new Error('Set MONGO_URI and JWT_SECRET in .env');
+const ADMIN_ROLES = ['super_admin', 'rice_master', 'juice_master'];
 const clientDist = resolve(dirname(fileURLToPath(import.meta.url)), '../client/dist');
 const app = express(), server = http.createServer(app);
 const io = new Server(server, { cors: { origin: CLIENT_ORIGIN } });
-const verify = (t) => jwt.verify(t, JWT_SECRET).role === 'admin';
-io.use((s, next) => { try { verify(s.handshake.auth.token); next(); } catch { next(new Error('unauthorized')); } });
-io.on('connection', (s) => s.join('admins'));
+const verify = (token) => {
+  const claims = jwt.verify(token, JWT_SECRET);
+  const role = claims.role === 'admin' ? 'super_admin' : claims.role;
+  if (!ADMIN_ROLES.includes(role)) throw new Error('Invalid admin role');
+  return { ...claims, role };
+};
+io.use((socket, next) => {
+  try {
+    socket.data.adminRole = verify(socket.handshake.auth.token).role;
+    next();
+  } catch {
+    next(new Error('unauthorized'));
+  }
+});
+io.on('connection', (socket) => socket.join(socket.data.adminRole));
 app.set('io', io);
 app.use(cors({ origin: CLIENT_ORIGIN }), express.json({ limit: '50kb' }));
 const h = (fn) => (req, res, next) => fn(req, res).catch(next);
 const limit = (max) => rateLimit({ windowMs: 15 * 60 * 1000, max });
+const auth = (req, res, next) => {
+  try {
+    req.admin = verify(req.headers.authorization?.slice(7));
+    next();
+  } catch {
+    res.status(401).json({ message: 'Please log in again' });
+  }
+};
+const allowRoles = (...roles) => (req, res, next) => {
+  if (roles.includes(req.admin.role)) return next();
+  res.status(403).json({ message: 'You do not have permission to access this resource' });
+};
 const loginLimit = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: 10,
@@ -35,19 +60,26 @@ const imageUpload = multer({
   limits: { fileSize: 10 * 1024 * 1024 },
   fileFilter: (_, file, next) => next(null, /^image\/(jpeg|png|webp|gif|avif)$/.test(file.mimetype))
 });
-const auth = (req, res, next) => { try { if (verify(req.headers.authorization?.slice(7))) return next(); } catch {} res.status(401).json({ message: 'Please log in again' }); };
 app.get('/api/menu', h(c.menu));
 app.get('/api/offers', h(c.offers));
 app.get('/api/settings', h(c.settings));
 app.post('/api/orders', limit(20), h(c.createOrder));
-app.get('/api/orders/:orderId/bill', h(c.bill));
+app.get('/api/orders/:orderId/bill', auth, allowRoles('super_admin'), h(c.bill));
 app.post('/api/admin/login', loginLimit, h(c.login));
 const a = express.Router();
-a.get('/orders', h(c.orders)); a.patch('/orders/:id', h(c.editOrder)); a.delete('/orders/:id', h(c.removeOrder));
-a.post('/foods', h(c.addFood)); a.patch('/foods/:id', h(c.editFood)); a.delete('/foods/:id', h(c.removeFood));
-a.post('/offers', h(c.addOffer)); a.patch('/offers/:id', h(c.editOffer)); a.delete('/offers/:id', h(c.removeOffer));
-a.patch('/settings', h(c.updateSettings));
-a.post('/images', imageUpload.single('image'), h(c.uploadImage));
+a.get('/summary', allowRoles('super_admin'), h(c.orderSummary));
+a.get('/orders', allowRoles('rice_master', 'juice_master'), h(c.orders));
+a.patch('/orders/:id', allowRoles('super_admin'), h(c.editOrder));
+a.delete('/orders/:id', allowRoles('super_admin'), h(c.removeOrder));
+a.get('/foods', allowRoles('super_admin'), h(c.adminFoods));
+a.post('/foods', allowRoles('super_admin'), h(c.addFood));
+a.patch('/foods/:id', allowRoles('super_admin'), h(c.editFood));
+a.delete('/foods/:id', allowRoles('super_admin'), h(c.removeFood));
+a.post('/offers', allowRoles('super_admin'), h(c.addOffer));
+a.patch('/offers/:id', allowRoles('super_admin'), h(c.editOffer));
+a.delete('/offers/:id', allowRoles('super_admin'), h(c.removeOffer));
+a.patch('/settings', allowRoles('super_admin'), h(c.updateSettings));
+a.post('/images', allowRoles('super_admin'), imageUpload.single('image'), h(c.uploadImage));
 app.use('/api/admin', auth, a);
 app.use(express.static(clientDist));
 app.get(/^(?!\/api).*/, (_, res) => res.sendFile('index.html', { root: clientDist }));
@@ -57,6 +89,11 @@ app.use((e, _, res, __) => {
   res.status(status).json({ message: status === 500 ? 'Server error' : e.message });
 });
 await mongoose.connect(MONGO_URI);
+const legacyFoods = await Food.updateMany(
+  { master: { $in: [null, ''] } },
+  { $set: { master: 'juice_master' } }
+);
+if (legacyFoods.modifiedCount) console.log(`Assigned ${legacyFoods.modifiedCount} unassigned foods to Juice Master.`);
 await Redemption.init();
 const today = indiaDayKey();
 const dayStart = indiaDayStart(today);
