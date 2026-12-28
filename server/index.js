@@ -17,6 +17,7 @@ if (!MONGO_URI || !JWT_SECRET) throw new Error('Set MONGO_URI and JWT_SECRET in 
 const ADMIN_ROLES = ['super_admin', 'rice_master', 'juice_master'];
 const clientDist = resolve(dirname(fileURLToPath(import.meta.url)), '../client/dist');
 const app = express(), server = http.createServer(app);
+app.set('trust proxy', 1);
 const io = new Server(server, { cors: { origin: CLIENT_ORIGIN } });
 const verify = (token) => {
   const claims = jwt.verify(token, JWT_SECRET);
