@@ -6,10 +6,12 @@ import { API_BASE_URL, api } from './api';
 import { uploadImage } from './cloudinary';
 import LoadingScreen from './LoadingScreen';
 import MasterOrdersPage from './admin/MasterOrdersPage';
+import SuperAdminOrdersPage from './admin/SuperAdminOrdersPage';
+import ReportsPage from './admin/ReportsPage';
 import FoodsPage from './admin/FoodsPage';
 import OffersPage from './admin/OffersPage';
 import SettingsPage from './admin/SettingsPage';
-const SUPER_ADMIN_PAGES = ['overview', 'foods', 'offers', 'settings'];
+const SUPER_ADMIN_PAGES = ['overview', 'orders', 'foods', 'offers', 'settings'];
 const MASTER_TITLES = { rice_master: 'Rice Master', juice_master: 'Juice Master' };
 
 export default function Admin() {
@@ -40,10 +42,10 @@ export default function Admin() {
     try {
       setError('');
       if (adminRole === 'super_admin') {
-        if (page === 'overview') setSummary(await api('/admin/summary'));
+        if (page === 'overview') setSummary(await api('/admin/reports'));
         if (page === 'foods') setMenu(await api('/admin/foods'));
         if (page === 'offers') {
-          const [foods, currentOffers] = await Promise.all([api('/menu'), api('/offers')]);
+          const [foods, currentOffers] = await Promise.all([api('/menu'), api('/admin/offers')]);
           setMenu(foods); setOffers(currentOffers);
         }
         if (page === 'settings') setSettings(await api('/settings'));
@@ -76,11 +78,16 @@ export default function Admin() {
     if (!token) return;
     const socket = io(API_BASE_URL || undefined, { auth: { token } });
     if (adminRole === 'super_admin') {
-      socket.on('summary-change', (change) => {
-        setSummary((current) => ({
-          orders: Math.max(0, current.orders + change.orders),
-          total: Math.max(0, current.total + change.total)
-        }));
+      socket.on('summary-change', () => {
+        if (page === 'overview') refresh();
+      });
+      socket.on('admin-order', (order) => {
+        setOrders((list) => [order, ...list.filter((item) => item._id !== order._id)]);
+        setLatestOrder(order);
+      });
+      socket.on('admin-orders-removed', ({ ids }) => {
+        const removed = new Set(ids || []);
+        setOrders((list) => list.filter((order) => !removed.has(String(order._id))));
       });
       return () => socket.disconnect();
     }
@@ -99,7 +106,7 @@ export default function Admin() {
       }
     });
     return () => socket.disconnect();
-  }, [adminRole, token]);
+  }, [adminRole, page, refresh, token]);
   useEffect(() => {
     if (!latestOrder) return undefined;
     const timer = setTimeout(() => setLatestOrder(null), 9000);
@@ -140,8 +147,10 @@ export default function Admin() {
   if (!allowedPages.includes(page)) return <Navigate to={`/admin/${homePage}`} replace />;
   if (initialLoading) return <LoadingScreen title="Opening dashboard" message="Fetching your restaurant data…" />;
   const content = {
-    overview: <section className="orders-page"><h1>Order overview</h1><p>Overall order totals only. Customer and item details are sent to the assigned master dashboards.</p><div className="orders-summary"><article><small>Total orders</small><b>{summary.orders}</b></article><article><small>Total sales</small><b>₹{Number(summary.total).toLocaleString('en-IN', { maximumFractionDigits: 2 })}</b></article></div></section>,
-    orders: <MasterOrdersPage title={MASTER_TITLES[adminRole]} orders={orders} voice={voice} setVoice={setVoice} />,
+    overview: <ReportsPage reports={summary} />,
+    orders: adminRole === 'super_admin'
+      ? <SuperAdminOrdersPage orders={orders} setOrders={setOrders} />
+      : <MasterOrdersPage title={MASTER_TITLES[adminRole]} orders={orders} voice={voice} setVoice={setVoice} />,
     foods: <FoodsPage menu={menu} run={run} upload={upload} uploading={uploading} />,
     offers: <OffersPage offers={offers} menu={menu} create={create} run={run} />,
     settings: <SettingsPage settings={settings} setSettings={setSettings} run={run} upload={upload} uploading={uploading} />
@@ -157,7 +166,8 @@ export default function Admin() {
         </button>
         {menuOpen && <nav id="admin-menu-panel" className="admin-menu-panel" aria-label="Admin navigation">
           {adminRole === 'super_admin' ? <>
-            <NavLink className="admin-menu-link" to="/admin/overview" onClick={() => setMenuOpen(false)}>Order overview</NavLink>
+            <NavLink className="admin-menu-link" to="/admin/overview" onClick={() => setMenuOpen(false)}>Reports &amp; analytics</NavLink>
+            <NavLink className="admin-menu-link" to="/admin/orders" onClick={() => setMenuOpen(false)}>Orders</NavLink>
             <NavLink className="admin-menu-link" to="/admin/foods" onClick={() => setMenuOpen(false)}>Foods</NavLink>
             <NavLink className="admin-menu-link" to="/admin/offers" onClick={() => setMenuOpen(false)}>Offers</NavLink>
             <NavLink className="admin-menu-link" to="/admin/settings" onClick={() => setMenuOpen(false)}>Storefront settings</NavLink>

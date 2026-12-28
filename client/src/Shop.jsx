@@ -5,6 +5,7 @@ import { api, apiUrl } from './api';
 import LoadingScreen from './LoadingScreen';
 const load = () => { try { return JSON.parse(localStorage.getItem('cart')) || {}; } catch { return {}; } };
 const DEFAULT_SETTINGS = { logo: '', headerPhone: '6374462276', footerPhone: '9843336980', footerEmail: 'srikrishnarestaurant6980@gmail.com', footerAddress: '', sliderImages: [], mobileSliderImages: [] };
+const ORDER_DATE_TIME = new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' });
 
 function HeroSlider({ images, mobileImages }) {
   const [active, setActive] = useState(0);
@@ -221,6 +222,7 @@ export default function Shop() {
         <div className="cart-dialog-header"><h2 id="cart-title">Your order</h2><button type="button" className="chip" aria-label="Close cart" onClick={() => setCartOpen(false)}>×</button></div>
         {error && <p role="alert" className="error">{error}</p>}
         {order && <div className="order-confirmation"><p><b>Order submitted.</b> Please wait while your food is prepared. Pay ₹{order.total} in cash.</p>
+          <p>Order #{order.dailyNumber} · {ORDER_DATE_TIME.format(new Date(order.createdAt))} · {order.orderId}</p>
           <p className="share-note">Your order is ready to send to the restaurant on WhatsApp.</p>
           {!!restaurantWhatsAppUrls.length && (restaurantWhatsAppReady
             ? restaurantWhatsAppUrls.map((url) => <a className="btn" href={url} target="_blank" rel="noreferrer" key={url}>Send order to restaurant on WhatsApp</a>)

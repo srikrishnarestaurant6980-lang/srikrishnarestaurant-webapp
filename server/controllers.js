@@ -1,17 +1,97 @@
-import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import { v2 as cloudinary } from 'cloudinary';
 import jwt from 'jsonwebtoken';
 import PDFDocument from 'pdfkit';
-import { Admin, Food, Offer, Order, Redemption, SiteSettings } from './models.js';
-import { indiaDayKey } from './indiaDay.js';
+import { Admin, DailyOrderCounter, Food, Offer, Order, Redemption, SiteSettings } from './models.js';
+import { addIndiaDays, indiaDayKey, indiaDayRange, indiaDayStart, indiaReportPeriods, isIndiaDayKey, orderCode } from './indiaDay.js';
+import { offerEligible, rankEligibleOffers } from './offerRules.js';
 const fail = (msg, status = 400) => Object.assign(new Error(msg), { status });
 const text = (v, max = 200) => String(v ?? '').trim().slice(0, max);
 const defaultSettings = { logo: '', headerPhone: '6374462276', footerPhone: '9843336980', footerEmail: 'srikrishnarestaurant6980@gmail.com', footerAddress: '', sliderImages: [], mobileSliderImages: [] };
+async function reserveDailyOrderNumber(dayKey) {
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      const counter = await DailyOrderCounter.findOneAndUpdate(
+        { _id: dayKey },
+        { $inc: { sequence: 1 } },
+        { new: true, upsert: true }
+      );
+      return counter.sequence;
+    } catch (error) {
+      if (error.code !== 11000 || attempt === 2) throw error;
+    }
+  }
+  throw new Error('Could not reserve the next daily order number');
+}
+
+function attachDailyNumbers(orders) {
+  const latestByDay = new Map();
+  return [...orders]
+    .sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt))
+    .map((order) => {
+      const dayKey = order.dayKey || indiaDayKey(order.createdAt);
+      const latest = latestByDay.get(dayKey) || 0;
+      const dailyNumber = Number.isSafeInteger(order.dailyNumber) && order.dailyNumber > 0
+        ? order.dailyNumber
+        : latest + 1;
+      latestByDay.set(dayKey, Math.max(latest, dailyNumber));
+      return { ...order, dayKey, dailyNumber };
+    })
+    .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+}
+
+function orderDateRange(req) {
+  const { start, end } = req.query;
+  if (start || end) {
+    if (!start || !end) throw fail('Choose both start and end dates');
+    return { ...indiaDayRange(String(start), String(end)), startDay: String(start), endDay: String(end) };
+  }
+  const today = indiaDayKey();
+  const startDay = req.admin.role === 'super_admin' ? today : addIndiaDays(today, -29);
+  return { ...indiaDayRange(startDay, today), startDay, endDay: today };
+}
+
+async function summarizeOrders(range) {
+  const [summary] = await Order.aggregate([
+    { $match: { createdAt: { $gte: range.start, $lt: range.end } } },
+    { $group: {
+      _id: null,
+      orders: { $sum: { $cond: [{ $ne: ['$status', 'Cancelled'] }, 1, 0] } },
+      cancelled: { $sum: { $cond: [{ $eq: ['$status', 'Cancelled'] }, 1, 0] } },
+      sales: { $sum: { $cond: [{ $ne: ['$status', 'Cancelled'] }, { $ifNull: ['$total', 0] }, 0] } }
+    } }
+  ]);
+  return {
+    startDay: range.startDay,
+    endDay: range.endDay,
+    orders: summary?.orders || 0,
+    cancelled: summary?.cancelled || 0,
+    sales: summary?.sales || 0,
+    averageOrder: summary?.orders ? summary.sales / summary.orders : 0
+  };
+}
 
 export const menu = async (_, res) => res.json(await Food.find().select('-master').sort('category name').lean());
 export const adminFoods = async (_, res) => res.json(await Food.find().sort('category name').lean());
-export const offers = async (_, res) => res.json(await Offer.find({ validUntil: { $gte: new Date() } }).populate('freeFood', 'name').lean());
+export const offers = async (_, res) => {
+  const active = await Offer.find({ validUntil: { $gte: new Date() } })
+    .populate({ path: 'freeFood', select: 'name', match: { available: true } }).lean();
+  res.json(active.filter((offer) => offer.freeFood));
+};
+export const adminOffers = async (_, res) => res.json(await Offer.find().sort('validUntil name')
+  .populate('freeFood', 'name available master').lean());
+
+function offerExpiry(value) {
+  const day = text(value, 10);
+  if (!isIndiaDayKey(day)) throw fail('Choose a valid offer end date');
+  return new Date(indiaDayStart(addIndiaDays(day, 1)).getTime() - 1);
+}
+
+async function availableOfferFood(id) {
+  const food = await Food.findById(text(id, 24));
+  if (!food || !food.available) throw fail('Choose an available food for the offer');
+  return food;
+}
 export async function settings(_, res) {
   const saved = await SiteSettings.findOne({ key: 'site' }).lean();
   const { logo, headerPhone, footerPhone, footerEmail, footerAddress, sliderImages, mobileSliderImages } = saved || {};
@@ -101,17 +181,16 @@ export async function createOrder(req, res) {
   if (!qty.size || foods.length !== qty.size) throw fail('Some items are no longer available. Update your cart.');
   const items = foods.map((f) => ({ name: f.name, price: f.price, qty: qty.get(f.id), master: f.master }));
   const total = items.reduce((s, i) => s + i.price * i.qty, 0);
-  const orderId = 'SK-' + crypto.randomBytes(8).toString('hex').toUpperCase();
   const dayKey = indiaDayKey();
+  const dailyNumber = await reserveDailyOrderNumber(dayKey);
+  const orderId = orderCode(dayKey, dailyNumber);
   if (!(await Redemption.exists({ phone, dayKey }))) {
     const eligible = [];
     for (const o of await Offer.find({ validUntil: { $gte: new Date() } }).populate('freeFood')) {
-      if (!o.freeFood?.available || total < o.minAmount) continue;
       const done = await Order.countDocuments({ phone, status: { $ne: 'Cancelled' }, total: { $gte: o.minAmount } });
-      if (done >= o.requiredOrders) eligible.push(o);
+      if (offerEligible(o, { total, qualifyingBookings: done })) eligible.push(o);
     }
-    eligible.sort((a, b) => b.minAmount - a.minAmount || b.requiredOrders - a.requiredOrders);
-    const selected = eligible[0];
+    const selected = rankEligibleOffers(eligible)[0];
     if (selected) {
       try {
         await Redemption.create({ offer: selected._id, phone, dayKey, orderId });
@@ -121,7 +200,7 @@ export async function createOrder(req, res) {
   }
   let order;
   try {
-    order = await Order.create({ orderId, customer, phone, items, total, table: text(req.body.table, 20), address: text(req.body.address), status: 'Completed' });
+    order = await Order.create({ orderId, dayKey, dailyNumber, customer, phone, items, total, table: text(req.body.table, 20), address: text(req.body.address), status: 'Completed' });
   } catch (e) {
     await Redemption.deleteMany({ orderId });
     throw e;
@@ -141,6 +220,9 @@ export async function createOrder(req, res) {
       createdAt: order.createdAt
     });
   }
+  const response = order.toObject();
+  response.items = response.items.map(({ master, ...item }) => item);
+  io.to('super_admin').emit('admin-order', response);
   io.to('super_admin').emit('summary-change', { orders: 1, total: order.total });
   const whatsappTargets = new Map();
   const numbers = { rice_master: '918584923512', juice_master: '919707501799', restaurant: '919843336980' };
@@ -166,8 +248,6 @@ export async function createOrder(req, res) {
     ].filter(Boolean).join('\n');
     return { url: `https://wa.me/${numbers[target]}?text=${encodeURIComponent(message)}` };
   });
-  const response = order.toObject();
-  response.items = response.items.map(({ master, ...item }) => item);
   res.status(201).json({ ...response, whatsappTargets: targets });
 }
 
@@ -262,14 +342,25 @@ export async function login(req, res) {
 }
 export const orders = async (req, res) => {
   const role = req.admin.role;
-  const orders = await Order.find({ 'items.master': role }).sort('-createdAt').limit(100).lean();
-  res.json(orders.map((order) => {
+  const range = orderDateRange(req);
+  const filter = { createdAt: { $gte: range.start, $lt: range.end } };
+  const records = attachDailyNumbers(await Order.find(filter).sort({ createdAt: 1, _id: 1 }).lean());
+  if (role === 'super_admin') {
+    res.json(records.map((order) => ({
+      ...order,
+      items: order.items.map(({ master, ...item }) => item)
+    })));
+    return;
+  }
+  res.json(records.filter((order) => order.items.some((item) => item.master === role)).map((order) => {
     const items = order.items
       .filter((item) => item.master === role)
       .map(({ name, price, qty, free, offerName }) => ({ name, price, qty, free, offerName }));
     return {
       _id: order._id,
       orderId: order.orderId,
+      dayKey: order.dayKey,
+      dailyNumber: order.dailyNumber,
       customer: order.customer,
       table: order.table,
       items,
@@ -279,13 +370,69 @@ export const orders = async (req, res) => {
     };
   }));
 };
-export const orderSummary = async (_, res) => {
-  const [summary] = await Order.aggregate([
-    { $match: { status: { $ne: 'Cancelled' } } },
-    { $group: { _id: null, orders: { $sum: 1 }, total: { $sum: '$total' } } }
+
+export async function orderReports(_, res) {
+  const periods = indiaReportPeriods();
+  const todayRange = indiaDayRange(periods.today.startDay, periods.today.endDay);
+  const weekRange = indiaDayRange(periods.week.startDay, periods.week.endDay);
+  const monthRange = indiaDayRange(periods.month.startDay, periods.month.endDay);
+  const [today, week, month, dayRows, topFoods] = await Promise.all([
+    summarizeOrders({ ...todayRange, ...periods.today }),
+    summarizeOrders({ ...weekRange, ...periods.week }),
+    summarizeOrders({ ...monthRange, ...periods.month }),
+    Order.aggregate([
+      { $match: { createdAt: { $gte: weekRange.start, $lt: weekRange.end } } },
+      { $addFields: { dayKey: { $dateToString: { format: '%Y-%m-%d', date: '$createdAt', timezone: 'Asia/Kolkata' } } } },
+      { $group: {
+        _id: '$dayKey',
+        orders: { $sum: { $cond: [{ $ne: ['$status', 'Cancelled'] }, 1, 0] } },
+        cancelled: { $sum: { $cond: [{ $eq: ['$status', 'Cancelled'] }, 1, 0] } },
+        sales: { $sum: { $cond: [{ $ne: ['$status', 'Cancelled'] }, { $ifNull: ['$total', 0] }, 0] } }
+      } }
+    ]),
+    Order.aggregate([
+      { $match: { createdAt: { $gte: monthRange.start, $lt: monthRange.end }, status: { $ne: 'Cancelled' } } },
+      { $unwind: '$items' },
+      { $match: { 'items.free': { $ne: true } } },
+      { $group: {
+        _id: '$items.name',
+        qty: { $sum: '$items.qty' },
+        sales: { $sum: { $multiply: [{ $ifNull: ['$items.price', 0] }, { $ifNull: ['$items.qty', 0] }] } }
+      } },
+      { $sort: { qty: -1, sales: -1, _id: 1 } },
+      { $limit: 5 }
+    ])
   ]);
-  res.json({ orders: summary?.orders || 0, total: summary?.total || 0 });
-};
+  const byDay = new Map(dayRows.map((row) => [row._id, row]));
+  const weeklyTrend = Array.from({ length: 7 }, (_, index) => {
+    const dayKey = addIndiaDays(periods.week.startDay, index);
+    const day = byDay.get(dayKey);
+    return { dayKey, orders: day?.orders || 0, cancelled: day?.cancelled || 0, sales: day?.sales || 0 };
+  });
+  res.json({ today, week, month, weeklyTrend, topFoods: topFoods.map((food) => ({ name: food._id, qty: food.qty, sales: food.sales })) });
+}
+
+export async function removeOrdersInRange(req, res) {
+  const { start, end } = req.query;
+  if (!start || !end) throw fail('Choose both start and end dates');
+  const range = indiaDayRange(String(start), String(end));
+  const matching = await Order.find({ createdAt: { $gte: range.start, $lt: range.end } }).select('_id orderId total status').lean();
+  if (!matching.length) {
+    res.json({ deleted: 0 });
+    return;
+  }
+  const ids = matching.map((order) => order._id);
+  const orderIds = matching.map((order) => order.orderId);
+  const result = await Order.deleteMany({ _id: { $in: ids } });
+  await Redemption.deleteMany({ orderId: { $in: orderIds } });
+  const counted = matching.filter((order) => order.status !== 'Cancelled');
+  req.app.get('io').to('super_admin').emit('summary-change', {
+    orders: -counted.length,
+    total: -counted.reduce((sum, order) => sum + Number(order.total || 0), 0)
+  });
+  req.app.get('io').to('super_admin').emit('admin-orders-removed', { ids: ids.map(String) });
+  res.json({ deleted: result.deletedCount || 0 });
+}
 export async function editOrder(req, res) {
   const o = await Order.findById(req.params.id);
   if (!o) throw fail('Order not found', 404);
@@ -306,7 +453,11 @@ export async function removeOrder(req, res) {
   const order = await Order.findByIdAndDelete(req.params.id);
   if (!order) throw fail('Order not found', 404);
   await Redemption.deleteMany({ orderId: order.orderId });
-  if (order.status !== 'Cancelled') req.app.get('io').to('super_admin').emit('summary-change', { orders: -1, total: -order.total });
+  req.app.get('io').to('super_admin').emit('summary-change', {
+    orders: order.status === 'Cancelled' ? 0 : -1,
+    total: order.status === 'Cancelled' ? 0 : -Number(order.total || 0)
+  });
+  req.app.get('io').to('super_admin').emit('admin-orders-removed', { ids: [String(order._id)] });
   res.sendStatus(204);
 }
 const foodFields = (b) => Object.fromEntries(['name','description','price','category','image','master','available'].filter((k) => b[k] !== undefined).map((k) => [k, b[k]]));
@@ -318,17 +469,39 @@ export const editFood = async (req, res) => res.json(await Food.findByIdAndUpdat
 export const removeFood = async (req, res) => { await Food.findByIdAndDelete(req.params.id); res.sendStatus(204); };
 export const addOffer = async (req, res) => {
   const { name, freeFood, requiredOrders, minAmount, validUntil } = req.body;
-  res.status(201).json(await Offer.create({ name, freeFood, requiredOrders, minAmount, validUntil: `${text(validUntil, 10)}T23:59:59+05:30` }));
+  const offerName = text(name, 100);
+  const required = Number(requiredOrders);
+  const minimum = Number(minAmount);
+  if (!offerName) throw fail('Enter an offer name');
+  if (!Number.isInteger(required) || required < 1) throw fail('Qualifying bookings must be a whole number above zero');
+  if (!Number.isFinite(minimum) || minimum < 0) throw fail('Enter a valid minimum order amount');
+  await availableOfferFood(freeFood);
+  const offer = await Offer.create({ name: offerName, freeFood: text(freeFood, 24), requiredOrders: required, minAmount: minimum, validUntil: offerExpiry(validUntil) });
+  res.status(201).json(await Offer.findById(offer._id).populate('freeFood', 'name available master').lean());
 };
 export async function editOffer(req, res) {
+  const current = await Offer.findById(req.params.id);
+  if (!current) throw fail('Offer not found', 404);
   const updates = {};
-  if (req.body.name !== undefined) updates.name = text(req.body.name, 100);
-  if (req.body.freeFood !== undefined) updates.freeFood = text(req.body.freeFood, 24);
-  if (req.body.requiredOrders !== undefined) updates.requiredOrders = Number(req.body.requiredOrders);
-  if (req.body.minAmount !== undefined) updates.minAmount = Number(req.body.minAmount);
-  if (req.body.validUntil !== undefined) updates.validUntil = `${text(req.body.validUntil, 10)}T23:59:59+05:30`;
-  const offer = await Offer.findByIdAndUpdate(req.params.id, updates, { new: true, runValidators: true });
-  if (!offer) throw fail('Offer not found', 404);
+  if (req.body.name !== undefined) {
+    updates.name = text(req.body.name, 100);
+    if (!updates.name) throw fail('Enter an offer name');
+  }
+  if (req.body.freeFood !== undefined) {
+    await availableOfferFood(req.body.freeFood);
+    updates.freeFood = text(req.body.freeFood, 24);
+  }
+  if (req.body.requiredOrders !== undefined) {
+    updates.requiredOrders = Number(req.body.requiredOrders);
+    if (!Number.isInteger(updates.requiredOrders) || updates.requiredOrders < 1) throw fail('Qualifying bookings must be a whole number above zero');
+  }
+  if (req.body.minAmount !== undefined) {
+    updates.minAmount = Number(req.body.minAmount);
+    if (!Number.isFinite(updates.minAmount) || updates.minAmount < 0) throw fail('Enter a valid minimum order amount');
+  }
+  if (req.body.validUntil !== undefined) updates.validUntil = offerExpiry(req.body.validUntil);
+  const offer = await Offer.findByIdAndUpdate(req.params.id, updates, { new: true, runValidators: true })
+    .populate('freeFood', 'name available master').lean();
   res.json(offer);
 }
 export const removeOffer = async (req, res) => { await Offer.findByIdAndDelete(req.params.id); res.sendStatus(204); };

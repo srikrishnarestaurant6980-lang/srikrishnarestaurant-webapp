@@ -30,8 +30,12 @@ export const Offer = model('Offer', new Schema({ name: req(String), freeFood: { 
   requiredOrders: { ...req(Number), min: 1 }, minAmount: { ...req(Number), min: 0 }, validUntil: req(Date) }, t));
 const item = { _id: false, name: String, price: Number, qty: Number, free: Boolean, offerName: String, master: String };
 export const Order = model('Order', new Schema({ orderId: { ...req(String), unique: true }, customer: req(String),
-  phone: { ...req(String), index: true }, address: String, table: String, items: [item], total: Number,
+  phone: { ...req(String), index: true }, address: String, table: String, dayKey: String, dailyNumber: Number, items: [item], total: Number,
   status: { type: String, default: 'Completed', enum: ['New','Pending','Preparing','Ready','Served','Completed','Cancelled'] } }, t));
+export const DailyOrderCounter = model('DailyOrderCounter', new Schema({
+  _id: { type: String },
+  sequence: { type: Number, min: 0 }
+}, { versionKey: false }));
 const legacyRedemption = new Schema({ offer: Schema.Types.ObjectId, phone: String, orderId: String }, t);
 legacyRedemption.index({ offer: 1, phone: 1 }, { unique: true });
 export const LegacyRedemption = model('OfferRedemption', legacyRedemption);
